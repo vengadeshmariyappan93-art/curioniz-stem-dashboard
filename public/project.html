@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Curioniz STEM project build page with an offline wiring diagram and Arduino Uno Mini-IDE.">
+  <title>Project &middot; Curioniz STEM Dashboard</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Curioniz STEM Dashboard home">
+        <img src="/logo-curioniz.jpeg" alt="Curioniz Innovation">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">STEM Project Dashboard</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link active" href="/">Projects</a>
+        <span class="offline-chip">100% offline</span>
+        <a class="btn btn-primary btn-sm" href="/upload">Staff Upload</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container page-shell">
+    <div class="loading-state" id="project-loading">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>Opening the project...</span>
+    </div>
+
+    <div class="empty-state" id="project-error" hidden>
+      <div class="empty-icon" aria-hidden="true">!</div>
+      <h2>Could not open this project</h2>
+      <p id="project-error-text">The project could not be loaded.</p>
+      <a class="btn btn-primary" href="/">Back to projects</a>
+    </div>
+
+    <div id="project-content" hidden>
+      <div class="breadcrumb">
+        <a href="/">Projects</a>
+        <span class="breadcrumb-sep" aria-hidden="true">/</span>
+        <span id="crumb-name">Project</span>
+      </div>
+
+      <section class="project-hero" aria-labelledby="project-name">
+        <div class="project-hero-main">
+          <div>
+            <p class="eyebrow">Curioniz project</p>
+            <h1 id="project-name">Project</h1>
+            <div class="project-meta" id="project-meta"></div>
+            <div class="project-topics pill-list" id="project-topics"></div>
+          </div>
+          <div class="fact-grid" aria-label="Project facts">
+            <div class="fact">
+              <span>Level</span>
+              <strong id="fact-level">&mdash;</strong>
+            </div>
+            <div class="fact">
+              <span>Time</span>
+              <strong id="fact-time">&mdash;</strong>
+            </div>
+            <div class="fact">
+              <span>Files</span>
+              <strong id="fact-files">&mdash;</strong>
+            </div>
+            <div class="fact">
+              <span>Sketch files</span>
+              <strong id="fact-sketches">&mdash;</strong>
+            </div>
+          </div>
+        </div>
+        <div id="safety-card"></div>
+      </section>
+
+      <div class="project-layout">
+        <div class="project-main">
+          <section class="card diagram-card" aria-labelledby="diagram-title">
+            <div class="section-head">
+              <div>
+                <h2 id="diagram-title">Offline wiring diagram</h2>
+                <p>Generated from wiring.csv. Click any wire to see its pin, voltage, and reason.</p>
+              </div>
+            </div>
+            <div class="diagram-legend" aria-hidden="true">
+              <span class="legend-item"><span class="legend-line power"></span>Power</span>
+              <span class="legend-item"><span class="legend-line ground"></span>Ground</span>
+              <span class="legend-item"><span class="legend-line signal"></span>Signal</span>
+            </div>
+            <div class="diagram-scroll" id="diagram-container"></div>
+            <div class="wire-detail" id="wire-detail" aria-live="polite"></div>
+          </section>
+
+          <section class="card table-card" aria-labelledby="pin-table-title">
+            <div class="section-head">
+              <div>
+                <h2 id="pin-table-title">Pin connection table</h2>
+                <p>Exactly the six columns supplied in wiring.csv.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="pin-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Device</th>
+                    <th scope="col">Board pin</th>
+                    <th scope="col">Device pin</th>
+                    <th scope="col">Signal</th>
+                    <th scope="col">Voltage</th>
+                    <th scope="col">Why</th>
+                  </tr>
+                </thead>
+                <tbody id="pin-table-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card ide-card" id="ide-card" aria-labelledby="ide-title">
+            <div class="ide-head">
+              <div>
+                <p class="eyebrow">Arduino Uno Mini-IDE</p>
+                <h2 id="ide-title">Edit, verify, and upload</h2>
+                <p>Edit the uploaded sketch, compile it locally, then flash the connected Uno over USB.</p>
+              </div>
+              <div>
+                <span class="board-chip">arduino:avr:uno</span>
+                <div class="usb-status" style="margin-top:8px">
+                  <span class="usb-dot" id="usb-dot" aria-hidden="true"></span>
+                  <span id="usb-status-text">No Arduino selected</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="file-tabs" id="ino-tabs" role="tablist" aria-label="Sketch files"></div>
+
+            <div class="ide-toolbar">
+              <button class="btn btn-secondary btn-sm" id="reset-code" type="button" disabled>Reset Code</button>
+              <button class="btn btn-secondary btn-sm" id="copy-code" type="button" disabled>Copy</button>
+              <button class="btn btn-primary btn-sm" id="verify-code" type="button" disabled>Verify / Compile</button>
+              <span class="toolbar-spacer" aria-hidden="true"></span>
+              <div class="usb-buttons">
+                <button class="btn btn-secondary btn-sm" id="connect-uno" type="button" disabled>Connect Arduino Uno (USB)</button>
+                <button class="btn btn-amber btn-sm" id="upload-uno" type="button" disabled>Upload to Uno</button>
+              </div>
+            </div>
+
+            <div class="editor-shell">
+              <div class="line-numbers" id="line-numbers" aria-hidden="true">1</div>
+              <label class="visually-hidden" for="code-editor">Arduino sketch code</label>
+              <textarea class="code-editor" id="code-editor" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" disabled></textarea>
+            </div>
+
+            <div class="editor-status">
+              <div class="status-left">
+                <span class="status-dot" id="code-dot" aria-hidden="true"></span>
+                <span class="status-text" id="code-status">Loading sketch...</span>
+              </div>
+              <span id="code-meta">0 lines</span>
+            </div>
+
+            <div class="compile-console" id="compile-console" hidden>
+              <div class="compile-console-head">
+                <span>Compiler output</span>
+                <div class="console-actions">
+                  <button class="console-link" id="download-hex" type="button" hidden>Download .hex</button>
+                  <button class="console-link" id="hide-console" type="button">Hide</button>
+                </div>
+              </div>
+              <pre id="compile-output"></pre>
+            </div>
+
+            <details class="serial-panel" id="serial-panel">
+              <summary>
+                <span class="serial-summary-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                    <path d="m7 9 3 3-3 3M13 15h4"></path>
+                  </svg>
+                  Serial Monitor
+                  <span class="serial-badge" id="serial-badge">Stopped</span>
+                </span>
+              </summary>
+              <div class="serial-body">
+                <div class="serial-note" id="serial-note" hidden></div>
+
+                <div class="serial-toolbar">
+                  <div class="field">
+                    <label for="baud-rate">Baud rate</label>
+                    <select id="baud-rate">
+                      <option value="9600" selected>9600</option>
+                      <option value="115200">115200</option>
+                    </select>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="monitor-toggle" type="button" disabled>Start Monitor</button>
+                  <button class="btn btn-ghost btn-sm" id="clear-serial" type="button">Clear output</button>
+                </div>
+
+                <pre class="serial-log" id="serial-log"><span class="serial-placeholder">Serial output appears here...</span></pre>
+
+                <div class="serial-send">
+                  <label class="visually-hidden" for="serial-input">Line to send to the Arduino</label>
+                  <input id="serial-input" type="text" placeholder="Type a line to send to the Uno..." disabled>
+                  <button class="btn btn-primary btn-sm" id="send-serial" type="button" disabled>Send</button>
+                </div>
+              </div>
+            </details>
+          </section>
+        </div>
+
+        <aside class="project-aside">
+          <section class="card aside-card" aria-labelledby="parts-title">
+            <h2 id="parts-title">Parts list</h2>
+            <ul class="parts-list" id="parts-list"></ul>
+          </section>
+
+          <section class="card aside-card" aria-labelledby="simulation-title">
+            <h2 id="simulation-title">Circuit simulation</h2>
+            <div class="simulation-box" id="simulation-box"></div>
+          </section>
+
+          <section class="card aside-card" aria-labelledby="files-title">
+            <h2 id="files-title">Project files</h2>
+            <ul class="file-list" id="project-files"></ul>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="footer-mark"><span aria-hidden="true"></span>Curioniz Innovation</span>
+      <span>Pins, voltages, and code come from the uploaded project files</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/project.js"></script>
+</body>
+</html>

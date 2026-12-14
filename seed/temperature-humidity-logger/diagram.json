@@ -1,0 +1,6 @@
+{
+  "schema": "curioniz.diagram/1",
+  "project": "Temperature and Humidity Logger",
+  "note": "Offline circuit diagram record. The authoritative pin list for this project is wiring.csv.",
+  "source": "wiring.csv"
+}

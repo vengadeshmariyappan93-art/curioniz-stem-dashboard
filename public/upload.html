@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Staff upload for the Curioniz STEM project dashboard.">
+  <title>Staff Upload &middot; Curioniz STEM Dashboard</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Curioniz STEM Dashboard home">
+        <img src="/logo-curioniz.jpeg" alt="Curioniz Innovation">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">STEM Project Dashboard</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link" href="/">Projects</a>
+        <span class="offline-chip">100% offline</span>
+        <a class="btn btn-primary btn-sm" href="/upload" aria-current="page">Staff Upload</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container page-shell">
+    <div class="breadcrumb">
+      <a href="/">Projects</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span>Staff Upload</span>
+    </div>
+
+    <p class="eyebrow">Staff workspace</p>
+    <h1 class="page-title">Upload a project folder</h1>
+    <p class="page-lede">
+      The folder is validated, copied to this server, and added straight to the
+      student project list. There is no AI drafting step and no internet request.
+    </p>
+
+    <div class="staff-note" role="note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 3 4 6v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6l-8-3Z"></path>
+        <path d="m9 12 2 2 4-4"></path>
+      </svg>
+      <div>
+        <strong>Direct to the student list</strong>
+        Files are checked for safe paths, allowed file types, size limits, required
+        metadata, and a complete wiring table before they are saved.
+      </div>
+    </div>
+
+    <div class="upload-layout">
+      <section class="card card-pad" aria-labelledby="upload-card-title">
+        <div class="section-head">
+          <div>
+            <h2 id="upload-card-title">Choose the project folder</h2>
+            <p>Select the folder that holds <code>project.yaml</code>, <code>wiring.csv</code>, and the sketch files.</p>
+          </div>
+        </div>
+
+        <div class="field staff-password-field">
+          <label for="staff-password">Staff password</label>
+          <input
+            id="staff-password"
+            type="password"
+            name="staffPassword"
+            autocomplete="current-password"
+            placeholder="Required only when the server sets STAFF_PASSWORD"
+          >
+          <p class="field-hint">Uploads stay open when no staff password is configured on the server.</p>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="folder-input">
+          <span class="dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h5l2 2h8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"></path>
+              <path d="M12 11v5m-2-3 2-2 2 2"></path>
+            </svg>
+          </span>
+          <h2>Choose a project folder</h2>
+          <p>
+            Folder upload uses the browser directory picker. Chrome and Edge are recommended.
+            Every file keeps its relative path.
+          </p>
+          <span class="btn btn-primary choose-btn">Choose folder</span>
+          <input id="folder-input" type="file" webkitdirectory directory multiple aria-label="Choose a project folder">
+        </label>
+
+        <div class="selection-box" id="selection-box" hidden>
+          <div class="selection-head">
+            <strong id="selection-title">Selected folder</strong>
+            <span class="selection-total" id="selection-total">0 files</span>
+          </div>
+          <ul class="file-preview" id="file-preview"></ul>
+          <ul class="issue-list" id="issue-list" hidden></ul>
+        </div>
+
+        <div class="upload-actions">
+          <button class="btn btn-primary" id="upload-button" type="button" disabled>
+            Upload project to student list
+          </button>
+          <div class="progress-wrap" id="progress-wrap" hidden aria-hidden="true">
+            <div class="progress-bar" id="progress-bar"></div>
+          </div>
+          <button class="btn btn-secondary" id="reset-upload" type="button" hidden>Choose another folder</button>
+        </div>
+
+        <div id="upload-result" aria-live="polite"></div>
+      </section>
+
+      <aside class="card requirements-card" aria-labelledby="requirements-title">
+        <div class="requirements-head">
+          <p class="eyebrow">Before you upload</p>
+          <h2 id="requirements-title">What Staff Need to Include</h2>
+          <p>Two required files, clear metadata, and one reason for every wire.</p>
+        </div>
+        <div class="requirements-body">
+          <h3>Required files</h3>
+          <ul class="requirement-list">
+            <li><strong>project.yaml</strong> with a non-empty <code>name</code>, <code>level</code>, and <code>time</code>.</li>
+            <li><strong>wiring.csv</strong> with all 6 columns: <code>device</code>, <code>board_pin</code>, <code>device_pin</code>, <code>signal</code>, <code>voltage</code>, <code>why</code>.</li>
+            <li>Every wiring row must have a non-empty <strong>why</strong> reason.</li>
+            <li>At least one <code>.ino</code> sketch is recommended for the Mini-IDE.</li>
+          </ul>
+
+          <h3>Upload limits</h3>
+          <ul class="requirement-list">
+            <li>1 MB maximum per file; 10 MB maximum in total.</li>
+            <li>Allowed types: <code>.yaml .yml .csv .ino .cpp .h .c .py .md .txt .json</code>.</li>
+            <li>Unsafe paths, drive letters, and paths outside the project folder are rejected.</li>
+          </ul>
+
+          <h3>1-click samples</h3>
+          <div class="sample-downloads">
+            <a class="sample-btn" href="/api/samples/project.yaml" download="project.yaml">
+              <span>
+                <strong>Download Sample project.yaml</strong>
+                <code>project.yaml</code>
+              </span>
+              <span class="download-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3v12m0 0 4-4m-4 4-4-4"></path>
+                  <path d="M5 21h14"></path>
+                </svg>
+              </span>
+            </a>
+            <a class="sample-btn" href="/api/samples/wiring.csv" download="wiring.csv">
+              <span>
+                <strong>Download Sample wiring.csv</strong>
+                <code>wiring.csv</code>
+              </span>
+              <span class="download-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3v12m0 0 4-4m-4 4-4-4"></path>
+                  <path d="M5 21h14"></path>
+                </svg>
+              </span>
+            </a>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="footer-mark"><span aria-hidden="true"></span>Curioniz Innovation</span>
+      <span>Uploads stay on this computer under uploads/&lt;projectId&gt;/</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/upload.js"></script>
+</body>
+</html>

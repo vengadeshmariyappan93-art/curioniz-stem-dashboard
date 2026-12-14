@@ -1,0 +1,22 @@
+# ---------------------------------------------------------------
+# Curioniz STEM project sample
+# Upload this file at the project folder root.
+# Required fields: name, level, time (all non-empty).
+# Optional fields: related_topics, safety_note, parts, simulation_url.
+# ---------------------------------------------------------------
+name: Temperature and Humidity Logger
+level: Intermediate
+time: 90 minutes
+related_topics:
+  - Arduino Uno
+  - DHT11
+  - Sensors
+  - Serial Monitor
+safety_note: >-
+  Keep the DHT11 sensor dry and never place it in water. Disconnect the Uno
+  from USB before moving jumper wires, and check that 5V never touches GND.
+parts:
+  - Arduino Uno R3
+  - DHT11 temperature and humidity sensor module
+  - Breadboard
+  - 3 jumper wires

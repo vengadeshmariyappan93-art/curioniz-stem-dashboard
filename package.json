@@ -1,0 +1,14 @@
+{
+  "name": "curioniz-stem-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline Curioniz STEM project dashboard with an Arduino Uno Mini-IDE",
+  "scripts": {
+    "start": "node server.js",
+    "verify": "node tests/verify.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

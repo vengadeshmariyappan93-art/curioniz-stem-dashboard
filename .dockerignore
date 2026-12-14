@@ -1,0 +1,14 @@
+node_modules
+data
+uploads
+.git
+.gitignore
+tests
+.env
+*.log
+.DS_Store
+Thumbs.db
+
+# Docker metadata is not needed inside the build context
+Dockerfile
+.dockerignore

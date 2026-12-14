@@ -1,0 +1,4 @@
+device,board_pin,device_pin,signal,voltage,why
+DHT11 temperature and humidity sensor,5V,VCC,Power,5V,"The DHT11 needs a regulated 5V supply; the Uno 5V pin provides it."
+DHT11 temperature and humidity sensor,GND,GND,Ground,0V,"Ground completes the circuit and gives the data signal a common 0V reference."
+DHT11 temperature and humidity sensor,2,DATA,Digital signal,5V logic,"The sensor sends its 40-bit reading on DATA; the sketch reads this line on digital pin 2 with the Uno's internal pull-up enabled."

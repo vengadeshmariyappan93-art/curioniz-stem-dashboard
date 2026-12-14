@@ -1,0 +1,14 @@
+# Runtime data (created automatically by the server)
+node_modules/
+data/
+uploads/
+
+# Local configuration and logs
+.env
+*.log
+
+# OS/editor clutter
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

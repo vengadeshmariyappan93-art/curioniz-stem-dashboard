@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Curioniz STEM project dashboard: offline project library, wiring diagrams, and an Arduino Uno Mini-IDE.">
+  <title>Projects &middot; Curioniz STEM Dashboard</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Curioniz STEM Dashboard home">
+        <img src="/logo-curioniz.jpeg" alt="Curioniz Innovation">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">STEM Project Dashboard</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link active" href="/">Projects</a>
+        <span class="offline-chip">100% offline</span>
+        <a class="btn btn-primary btn-sm" href="/upload">Staff Upload</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container page-shell">
+    <section class="dashboard-hero" aria-labelledby="dashboard-title">
+      <p class="eyebrow">Curioniz STEM classroom</p>
+      <h1 id="dashboard-title">Projects your students can build, wire, and code.</h1>
+      <p class="hero-copy">
+        Browse the class project library, open the circuit, and use the built-in
+        Arduino Uno Mini-IDE. Everything runs from this local classroom server.
+      </p>
+
+      <div class="hero-stats" aria-label="Dashboard features">
+        <span class="hero-stat"><strong>Offline-first</strong> &middot; no AI, no API keys</span>
+        <span class="hero-stat"><strong>Arduino Uno</strong> Mini-IDE</span>
+        <span class="hero-stat"><strong>Pins</strong> from wiring.csv</span>
+      </div>
+
+      <div class="search-panel" role="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.5-3.5"></path>
+        </svg>
+        <label class="visually-hidden" for="project-search">Search projects by name or topic</label>
+        <input id="project-search" type="search" placeholder="Search projects or topics, e.g. humidity, sensors, Arduino..." autocomplete="off" spellcheck="false">
+        <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" hidden>&times;</button>
+      </div>
+    </section>
+
+    <div class="search-summary" id="search-summary" aria-live="polite">
+      <span>Loading projects...</span>
+    </div>
+
+    <div class="loading-state" id="projects-loading">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>Loading the class project library...</span>
+    </div>
+
+    <section class="project-grid" id="project-grid" aria-label="Project library"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="footer-mark"><span aria-hidden="true"></span>Curioniz Innovation</span>
+      <span>Local classroom server &middot; works without an internet connection</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/dashboard.js"></script>
+</body>
+</html>
