@@ -40,7 +40,6 @@ COPY samples ./samples
 
 # Mutable project index and uploads live here; mount a volume in production.
 RUN mkdir -p /data/data /data/uploads
-VOLUME ["/data"]
 
 EXPOSE 3000
 
