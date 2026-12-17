@@ -141,8 +141,8 @@ button {
 }
 
 .brand img {
-  width: auto;
-  height: 42px;
+  width: 200px;
+  height: auto;
   display: block;
 }
 
@@ -2267,7 +2267,7 @@ button {
   }
 
   .brand img {
-    height: 34px;
+    width: min(140px, 36vw);
   }
 
   .brand-divider,
