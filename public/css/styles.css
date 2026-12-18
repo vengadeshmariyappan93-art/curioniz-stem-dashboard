@@ -382,6 +382,7 @@ button {
 /* ------------------------------------------------------------------ */
 
 .card {
+  min-width: 0;
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -1284,8 +1285,8 @@ button {
 
 .project-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px;
   align-items: start;
   margin-top: 22px;
 }
@@ -1297,12 +1298,18 @@ button {
   min-width: 0;
 }
 
+.project-main > *,
+.project-aside > * {
+  min-width: 0;
+}
+
 .project-aside {
   position: sticky;
   top: 94px;
 }
 
 .aside-card {
+  min-width: 0;
   padding: 21px;
 }
 
@@ -1412,6 +1419,7 @@ button {
 /* Wiring diagram */
 
 .diagram-card {
+  min-width: 0;
   padding: 22px;
 }
 
@@ -1657,10 +1665,12 @@ button {
 /* Pin table */
 
 .table-card {
+  min-width: 0;
   padding: 22px;
 }
 
 .table-scroll {
+  width: 100%;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 13px;
@@ -1668,7 +1678,8 @@ button {
 
 .pin-table {
   width: 100%;
-  min-width: 850px;
+  min-width: 720px;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 0.8rem;
 }
@@ -1693,6 +1704,22 @@ button {
   vertical-align: top;
 }
 
+/* Keep pin, signal, and voltage values on one line. */
+.pin-table td:nth-child(2),
+.pin-table td:nth-child(3),
+.pin-table td:nth-child(4),
+.pin-table td:nth-child(5) {
+  white-space: nowrap;
+}
+
+/* Device names and reasons wrap instead of widening the table. */
+.pin-table td:first-child,
+.pin-table td:last-child {
+  color: #1e293b;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
 .pin-table tr:last-child td {
   border-bottom: 0;
 }
@@ -1713,6 +1740,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
 }
 
 .signal-dot {
@@ -1732,8 +1760,9 @@ button {
 
 .why-cell {
   min-width: 220px;
-  color: var(--muted);
+  color: #1e293b;
   line-height: 1.5;
+  overflow-wrap: break-word;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1741,19 +1770,25 @@ button {
 /* ------------------------------------------------------------------ */
 
 .ide-card {
+  min-width: 0;
   overflow: hidden;
 }
 
 .ide-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   padding: 22px 22px 18px;
   border-bottom: 1px solid var(--line);
   background:
     radial-gradient(400px 180px at 100% 0%, rgba(245, 158, 11, 0.12), transparent 65%),
     #fff;
+}
+
+.ide-head > * {
+  min-width: 0;
 }
 
 .ide-head h2 {
@@ -1827,7 +1862,8 @@ button {
 .ide-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
   padding: 13px 16px;
   border-bottom: 1px solid var(--line);
   background: #fff;
@@ -2221,11 +2257,7 @@ button {
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 1020px) {
-  .project-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
+@media (max-width: 1100px) {
   .project-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2237,6 +2269,12 @@ button {
 
   .project-aside .aside-card:last-child {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1020px) {
+  .project-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .upload-layout {
@@ -2331,7 +2369,7 @@ button {
   }
 
   .ide-toolbar {
-    gap: 7px;
+    gap: 10px;
   }
 
   .ide-toolbar .toolbar-spacer {
