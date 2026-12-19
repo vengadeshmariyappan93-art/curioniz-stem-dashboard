@@ -43,6 +43,7 @@ const MAX_CODE_BYTES = 400 * 1024;
 const COMPILE_TIMEOUT_MS = 30_000;
 const UNO_APPLICATION_BYTES = 32_256; // 32 KB flash minus the 512-byte Optiboot area
 const BOARD_DEFAULT = 'arduino:avr:uno';
+const DEFAULT_ARDUINO_USER_DIR = '/root/Arduino';
 
 const ALLOWED_EXTENSIONS = new Set([
   '.yaml',
@@ -83,6 +84,113 @@ const MIME_TYPES = new Map([
   ['.webp', 'image/webp'],
   ['.ico', 'image/x-icon']
 ]);
+
+/* ------------------------------------------------------------------ */
+/* Arduino library detection                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Curioniz pre-installs workshop libraries inside the Arduino user folder.
+ * Honour ARDUINO_DIRECTORIES_USER so Docker (/root/Arduino) and local setups
+ * resolve the same folder. Returns the expected libraries directory.
+ */
+export function arduinoLibrariesDir(env = process.env) {
+  const userDir = env.ARDUINO_DIRECTORIES_USER || DEFAULT_ARDUINO_USER_DIR;
+  return path.join(userDir, 'libraries');
+}
+
+/**
+ * Build the arduino-cli compile arguments. When the libraries folder exists,
+ * --libraries makes every pre-installed library resolvable even if the CLI
+ * configuration does not scan the user folder automatically.
+ */
+export function buildArduinoCompileArgs({ board, outputDir, sketchDir, librariesDir = null }) {
+  const args = ['compile', '--fqbn', board];
+  if (librariesDir) {
+    args.push('--libraries', librariesDir);
+  }
+  args.push('--output-dir', outputDir, sketchDir);
+  return args;
+}
+
+async function readInstalledLibraryNames(librariesDir) {
+  let entries;
+  try {
+    entries = await fsp.readdir(librariesDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const names = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    let displayName = entry.name;
+    try {
+      const props = await fsp.readFile(path.join(librariesDir, entry.name, 'library.properties'), 'utf8');
+      const nameLine = props.split(/\r?\n/).find((line) => /^name\s*=/.test(line));
+      if (nameLine) {
+        const parsed = nameLine.slice(nameLine.indexOf('=') + 1).trim();
+        if (parsed) displayName = parsed;
+      }
+    } catch {
+      /* fall back to the folder name */
+    }
+    names.push(displayName);
+  }
+
+  return names.sort((a, b) => a.localeCompare(b));
+}
+
+function arduinoCliAvailable() {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn('arduino-cli', ['version'], {
+        env: { ...process.env },
+        windowsHide: true,
+        stdio: 'ignore'
+      });
+    } catch {
+      resolve(false);
+      return;
+    }
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      killProcessTree(child);
+      finish(false);
+    }, 3000);
+
+    child.on('error', () => finish(false));
+    child.on('close', (code) => finish(code === 0));
+  });
+}
+
+async function logArduinoLibraryStatus() {
+  const librariesDir = arduinoLibrariesDir();
+  const cliAvailable = await arduinoCliAvailable();
+  const exists = await pathExists(librariesDir);
+  const names = exists ? await readInstalledLibraryNames(librariesDir) : [];
+
+  if (!cliAvailable) {
+    console.log(`Arduino libraries: ${librariesDir} ${exists ? 'found' : 'not found'} (arduino-cli is not on PATH).`);
+    return;
+  }
+
+  if (!exists) {
+    console.log(`Arduino libraries: ${librariesDir} not found; compiling with the bundled core only.`);
+    return;
+  }
+
+  const list = names.length > 0 ? names.join(', ') : 'no libraries installed';
+  console.log(`Arduino libraries: ${librariesDir} found (${names.length} installed: ${list}).`);
+}
 
 /* ------------------------------------------------------------------ */
 /* Small utilities                                                     */
@@ -221,7 +329,7 @@ function stripBom(text) {
 
 /**
  * Staff uploads are open by default. When STAFF_PASSWORD is set, every upload
- * must include a matching x-staff-password header.
+ * and project delete must include a matching x-staff-password header.
  */
 function requireStaffPassword(req) {
   if (!STAFF_PASSWORD) return;
@@ -1067,6 +1175,188 @@ async function handleProjectsList(res) {
   sendJson(res, 200, { ok: true, projects });
 }
 
+function cleanDoubtText(value, maxLength = 4000) {
+  if (value === null || value === undefined) return '';
+  return stripBom(String(value)).replace(/\r\n?/g, '\n').trim().slice(0, maxLength);
+}
+
+function normalizeDoubtEntry(entry, source) {
+  const question = cleanDoubtText(entry.question, 600);
+  const answer = cleanDoubtText(entry.answer);
+  if (!question && !answer) return null;
+
+  const rawKeywords = Array.isArray(entry.keywords)
+    ? entry.keywords
+    : typeof entry.keywords === 'string'
+      ? entry.keywords.split(/[,;]+/)
+      : [];
+  const keywords = rawKeywords
+    .map((keyword) => cleanDoubtText(keyword, 80).toLowerCase())
+    .filter(Boolean)
+    .slice(0, 24);
+
+  return { question, answer: answer || question, keywords, source };
+}
+
+function doubtEntriesFromJson(data, source) {
+  const rawList = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.doubts)
+      ? data.doubts
+      : Array.isArray(data?.items)
+        ? data.items
+        : data && typeof data === 'object'
+          ? Object.entries(data).map(([key, value]) => {
+              if (value && typeof value === 'object' && !Array.isArray(value)) {
+                return {
+                  question: value.question ?? value.q ?? value.title ?? key,
+                  answer: value.answer ?? value.a ?? value.hint ?? value.text ?? value.content ?? '',
+                  keywords: value.keywords ?? value.tags ?? value.match ?? value.keys ?? key
+                };
+              }
+              return { question: key, answer: value, keywords: key };
+            })
+          : [];
+
+  const entries = [];
+  for (const item of rawList) {
+    if (typeof item === 'string') {
+      const normalized = normalizeDoubtEntry({ answer: item }, source);
+      if (normalized) entries.push(normalized);
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    const normalized = normalizeDoubtEntry(
+      {
+        question: item.question ?? item.q ?? item.title ?? item.topic ?? '',
+        answer: item.answer ?? item.a ?? item.hint ?? item.text ?? item.content ?? '',
+        keywords: item.keywords ?? item.tags ?? item.match ?? item.keys ?? []
+      },
+      source
+    );
+    if (normalized) entries.push(normalized);
+  }
+  return entries;
+}
+
+function doubtEntriesFromText(text, source) {
+  const lines = cleanDoubtText(text, 200_000).split('\n');
+  const entries = [];
+
+  const hasQaPairs = lines.some((line) => /^\s*(?:Q|Question)\s*:/i.test(line));
+  if (hasQaPairs) {
+    let current = null;
+    const pushCurrent = () => {
+      if (!current) return;
+      const normalized = normalizeDoubtEntry(current, source);
+      if (normalized) entries.push(normalized);
+      current = null;
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      const questionMatch = /^(?:Q|Question)\s*:\s*(.*)$/i.exec(line);
+      const answerMatch = /^(?:A|Answer|Hint)\s*:\s*(.*)$/i.exec(line);
+
+      if (questionMatch) {
+        pushCurrent();
+        const question = questionMatch[1].trim();
+        const keywords = /\[([^\]]+)\]/.exec(question);
+        current = {
+          question: question.replace(/\s*\[[^\]]+\]\s*$/, '').trim(),
+          answer: '',
+          keywords: keywords ? keywords[1] : []
+        };
+      } else if (answerMatch) {
+        if (!current) current = { question: '', answer: '', keywords: [] };
+        current.answer = current.answer ? `${current.answer}\n${answerMatch[1]}` : answerMatch[1];
+      } else if (current && current.answer) {
+        if (line) current.answer += `\n${line}`;
+      } else if (current && line) {
+        current.keywords = [current.keywords, line].flat().filter(Boolean);
+      }
+    }
+    pushCurrent();
+    return entries;
+  }
+
+  // Blank-line separated blocks: "question | answer" or a question line followed by its answer.
+  const blocks = cleanDoubtText(text, 200_000)
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+
+  for (const block of blocks) {
+    const blockLines = block.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (blockLines.length === 0) continue;
+
+    if (blockLines.length === 1 && /^[-*]\s+/.test(blockLines[0])) {
+      const normalized = normalizeDoubtEntry({ answer: blockLines[0].replace(/^[-*]\s+/, '') }, source);
+      if (normalized) entries.push(normalized);
+      continue;
+    }
+
+    const first = blockLines[0].replace(/^[-*]\s+/, '');
+    const separatorMatch = /\s*(?:=>|\||::)\s*/.exec(first);
+    if (separatorMatch && blockLines.length === 1) {
+      const left = first.slice(0, separatorMatch.index).trim();
+      const right = first.slice(separatorMatch.index + separatorMatch[0].length).trim();
+      const normalized = normalizeDoubtEntry({ question: left, answer: right || left, keywords: left }, source);
+      if (normalized) entries.push(normalized);
+      continue;
+    }
+
+    if (blockLines.length >= 2) {
+      const normalized = normalizeDoubtEntry(
+        { question: first, answer: blockLines.slice(1).join('\n'), keywords: first },
+        source
+      );
+      if (normalized) entries.push(normalized);
+    } else {
+      const normalized = normalizeDoubtEntry({ answer: first }, source);
+      if (normalized) entries.push(normalized);
+    }
+  }
+  return entries;
+}
+
+function parseDoubtsFile(fileName, text) {
+  const entries = fileName.toLowerCase().endsWith('.json')
+    ? (() => {
+        try {
+          return doubtEntriesFromJson(JSON.parse(stripBom(String(text || ''))), fileName);
+        } catch {
+          return [];
+        }
+      })()
+    : doubtEntriesFromText(text, fileName);
+  return entries.slice(0, 100);
+}
+
+async function readProjectDoubts(dir, diskFiles) {
+  const candidates = diskFiles
+    .filter((file) => /^doubts\.(json|txt)$/i.test(path.posix.basename(file.path)))
+    .sort((a, b) => {
+      const aRoot = a.path.includes('/') ? 1 : 0;
+      const bRoot = b.path.includes('/') ? 1 : 0;
+      return aRoot - bRoot || a.path.localeCompare(b.path);
+    })
+    .slice(0, 4);
+
+  const entries = [];
+  const sources = [];
+  for (const file of candidates) {
+    try {
+      const text = decodeUtf8(await fsp.readFile(path.join(dir, ...file.path.split('/'))));
+      entries.push(...parseDoubtsFile(path.posix.basename(file.path), text));
+      sources.push(file.path);
+    } catch {
+      /* an unreadable optional file should not break the project page */
+    }
+  }
+  return { entries: entries.slice(0, 150), sources };
+}
+
 async function handleProjectDetail(res, id) {
   const index = await readIndex();
   const indexed = findProjectById(index, id);
@@ -1100,6 +1390,7 @@ async function handleProjectDetail(res, id) {
   }
 
   const hasDiagramJson = diskFiles.some((file) => file.path.toLowerCase() === 'diagram.json');
+  const doubts = await readProjectDoubts(dir, diskFiles);
 
   sendJson(res, 200, {
     ok: true,
@@ -1110,6 +1401,8 @@ async function handleProjectDetail(res, id) {
       files: diskFiles,
       inoFiles,
       hasDiagramJson,
+      doubts: doubts.entries,
+      doubtsFiles: doubts.sources,
       diagramJsonUrl: hasDiagramJson
         ? `/api/projects/${encodeURIComponent(indexed.id)}/files/diagram.json`
         : null,
@@ -1117,6 +1410,55 @@ async function handleProjectDetail(res, id) {
       createdAt: indexed.createdAt || null,
       updatedAt: indexed.updatedAt || null
     }
+  });
+}
+
+async function handleDeleteProject(req, res, rawId) {
+  requireStaffPassword(req);
+
+  let id;
+  try {
+    id = decodeURIComponent(rawId);
+  } catch {
+    throw httpError(400, 'Invalid project id.');
+  }
+
+  if (!/^[a-z0-9][a-z0-9-]{0,80}$/i.test(id)) {
+    throw httpError(400, 'Invalid project id. Use only letters, numbers, and hyphens.');
+  }
+
+  const dir = projectDirectory(id);
+  if (!isPathInside(UPLOADS_DIR, dir)) {
+    throw httpError(400, 'Invalid project id.');
+  }
+
+  const deleted = await withUploadLock(async () => {
+    const index = await readIndex();
+    const position = index.projects.findIndex((project) => project.id === id);
+    if (position === -1) {
+      throw httpError(404, 'Project not found.');
+    }
+
+    const project = index.projects[position];
+    const hadFolder = await pathExists(dir);
+    if (hadFolder) {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+
+    index.projects.splice(position, 1);
+    await writeIndex(index);
+
+    return {
+      id: project.id,
+      name: project.name,
+      filesRemoved: hadFolder
+    };
+  });
+
+  sendJson(res, 200, {
+    ok: true,
+    message: 'Project deleted from the student list.',
+    deleted
   });
 }
 
@@ -1211,12 +1553,20 @@ async function runArduinoCompile(code, board) {
     await fsp.mkdir(outputDir, { recursive: true });
     await fsp.writeFile(path.join(sketchDir, 'sketch.ino'), code, 'utf8');
 
-    const args = ['compile', '--fqbn', board, '--output-dir', outputDir, sketchDir];
+    const librariesDir = arduinoLibrariesDir();
+    const librariesAvailable = await pathExists(librariesDir);
+    const args = buildArduinoCompileArgs({
+      board,
+      outputDir,
+      sketchDir,
+      librariesDir: librariesAvailable ? librariesDir : null
+    });
 
     const execution = await new Promise((resolve) => {
       let child;
       try {
         child = spawn('arduino-cli', args, {
+          env: { ...process.env },
           windowsHide: true,
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe']
@@ -1477,9 +1827,14 @@ async function handleRequest(req, res) {
 
   const projectMatch = /^\/api\/projects\/([^/]+)$/.exec(pathname);
   if (projectMatch) {
-    if (method !== 'GET') throw httpError(405, 'Method not allowed.');
-    const id = decodeURIComponent(projectMatch[1]);
-    return handleProjectDetail(res, id);
+    if (method === 'GET') {
+      const id = decodeURIComponent(projectMatch[1]);
+      return handleProjectDetail(res, id);
+    }
+    if (method === 'DELETE') {
+      return handleDeleteProject(req, res, projectMatch[1]);
+    }
+    throw httpError(405, 'Method not allowed.');
   }
 
   if (pathname.startsWith('/api/')) {
@@ -1515,6 +1870,7 @@ async function main() {
   }
 
   await ensureSeedProject();
+  await logArduinoLibraryStatus();
 
   const server = http.createServer((req, res) => {
     handleRequest(req, res).catch((err) => {
@@ -1561,7 +1917,15 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  console.error('Server failed to start:', err);
-  process.exitCode = 1;
-});
+// Only start the HTTP server when this file is run directly (`node server.js`).
+// Importing the helpers for tests must not bind a port.
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('Server failed to start:', err);
+    process.exitCode = 1;
+  });
+}

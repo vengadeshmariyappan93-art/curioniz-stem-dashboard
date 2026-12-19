@@ -14,6 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { arduinoLibrariesDir, buildArduinoCompileArgs } from '../server.js';
+import { parsePlotValues } from '../public/js/serial.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -220,6 +222,69 @@ await check('GET /api/health reports ok', async () => {
   const { response, json } = await request('/api/health');
   assert.equal(response.status, 200);
   assert.equal(json.ok, true);
+});
+
+section('Arduino library detection');
+
+await check('Libraries folder follows ARDUINO_DIRECTORIES_USER with a /root/Arduino default', async () => {
+  assert.equal(
+    arduinoLibrariesDir({ ARDUINO_DIRECTORIES_USER: '/custom/Arduino' }),
+    path.join('/custom/Arduino', 'libraries')
+  );
+  assert.equal(arduinoLibrariesDir({}), path.join('/root/Arduino', 'libraries'));
+  assert.equal(
+    arduinoLibrariesDir({ ARDUINO_DIRECTORIES_USER: '' }),
+    path.join('/root/Arduino', 'libraries')
+  );
+});
+
+await check('Compile args add --libraries only when the libraries folder is supplied', async () => {
+  const withLibraries = buildArduinoCompileArgs({
+    board: 'arduino:avr:uno',
+    outputDir: '/tmp/out',
+    sketchDir: '/tmp/sketch',
+    librariesDir: '/root/Arduino/libraries'
+  });
+  assert.deepEqual(withLibraries, [
+    'compile',
+    '--fqbn',
+    'arduino:avr:uno',
+    '--libraries',
+    '/root/Arduino/libraries',
+    '--output-dir',
+    '/tmp/out',
+    '/tmp/sketch'
+  ]);
+
+  const withoutLibraries = buildArduinoCompileArgs({
+    board: 'arduino:avr:uno',
+    outputDir: '/tmp/out',
+    sketchDir: '/tmp/sketch'
+  });
+  assert.equal(withoutLibraries.includes('--libraries'), false);
+  assert.deepEqual(withoutLibraries, [
+    'compile',
+    '--fqbn',
+    'arduino:avr:uno',
+    '--output-dir',
+    '/tmp/out',
+    '/tmp/sketch'
+  ]);
+});
+
+await check('Server startup logs the Arduino libraries folder status', async () => {
+  assert.match(serverStdout, /Arduino libraries: .+ (found|not found)/);
+});
+
+await check('Serial Plotter parser reads single numbers and comma-separated values', async () => {
+  assert.deepEqual(parsePlotValues('512'), [512]);
+  assert.deepEqual(parsePlotValues('24.5, 60'), [24.5, 60]);
+  assert.deepEqual(parsePlotValues('Temp: 24.5, Humidity: 60, Light: 310'), [24.5, 60, 310]);
+  assert.deepEqual(parsePlotValues('1 2 3'), [1, 2, 3]);
+  assert.deepEqual(parsePlotValues('-12.5; 0; 3.25'), [-12.5, 0, 3.25]);
+  assert.deepEqual(parsePlotValues('D6: 512'), [512]);
+  assert.deepEqual(parsePlotValues('no numbers here'), []);
+  assert.deepEqual(parsePlotValues(''), []);
 });
 
 section('Seeded project from uploaded files');
@@ -532,6 +597,97 @@ await check('Upload endpoint /api/projects/upload works when no password is set'
   assert.equal(json.project.id, 'alias-route-check');
 });
 
+section('Optional doubts files');
+
+await check('Project detail extracts doubts.json and doubts.txt for Doubts & Hints', async () => {
+  const files = [
+    { path: 'project.yaml', content: projectYaml({ name: 'Doubts Extraction Check' }) },
+    { path: 'wiring.csv', content: wiringCsv() },
+    { path: 'blink.ino', content: blinkCode() },
+    {
+      path: 'doubts.json',
+      content: JSON.stringify([
+        {
+          keywords: ['battery', 'power'],
+          question: 'Can I use a battery?',
+          answer: 'Use a 9V battery on VIN, never on a signal pin.'
+        }
+      ])
+    },
+    {
+      path: 'doubts.txt',
+      content: 'Q: [buzzer] Why is my buzzer quiet?\nA: Check the piezo polarity and the series resistor.\n'
+    }
+  ];
+  const { response, json } = await uploadFiles(files);
+  assert.equal(response.status, 201);
+  assert.equal(json.project.id, 'doubts-extraction-check');
+
+  const detail = await request('/api/projects/doubts-extraction-check');
+  assert.equal(detail.response.status, 200);
+  const doubts = detail.json.project.doubts;
+  assert.ok(Array.isArray(doubts));
+  assert.equal(doubts.length, 2);
+  assert.ok(
+    doubts.some((entry) => /9V battery on VIN/.test(entry.answer) && entry.keywords.includes('battery'))
+  );
+  assert.ok(
+    doubts.some((entry) => /buzzer quiet/i.test(entry.question) && /piezo polarity/.test(entry.answer))
+  );
+  assert.deepEqual(detail.json.project.doubtsFiles.slice().sort(), ['doubts.json', 'doubts.txt']);
+});
+
+section('Staff delete project');
+
+await check('DELETE rejects malformed and path-traversal project ids', async () => {
+  const malformed = await request('/api/projects/bad$id', { method: 'DELETE' });
+  assert.equal(malformed.response.status, 400);
+  assert.match(malformed.json.error, /invalid project id/i);
+
+  const traversal = await request('/api/projects/..%2F..%2Fdata%2Fprojects.json', {
+    method: 'DELETE'
+  });
+  assert.equal(traversal.response.status, 400);
+  assert.match(traversal.json.error, /invalid project id/i);
+
+  // The index must be untouched after rejected deletes.
+  const index = await request('/api/projects');
+  assert.equal(index.response.status, 200);
+  assert.ok(index.json.projects.some((project) => project.id === 'doubts-extraction-check'));
+});
+
+await check('DELETE returns 404 for an unknown project', async () => {
+  const { response, json } = await request('/api/projects/does-not-exist', {
+    method: 'DELETE'
+  });
+  assert.equal(response.status, 404);
+  assert.equal(json.ok, false);
+});
+
+await check('DELETE removes the project folder and index entry', async () => {
+  const target = 'doubts-extraction-check';
+  const deleted = await request(`/api/projects/${target}`, { method: 'DELETE' });
+  assert.equal(deleted.response.status, 200);
+  assert.equal(deleted.json.ok, true);
+  assert.equal(deleted.json.deleted.id, target);
+  assert.equal(deleted.json.deleted.filesRemoved, true);
+
+  const folderExists = await fsp
+    .stat(path.join(uploadsDir, target))
+    .then(() => true)
+    .catch(() => false);
+  assert.equal(folderExists, false, 'uploaded project folder should be removed');
+
+  const detail = await request(`/api/projects/${target}`);
+  assert.equal(detail.response.status, 404);
+
+  const list = await request('/api/projects');
+  assert.ok(!list.json.projects.some((project) => project.id === target));
+
+  const uploads = await fsp.readdir(uploadsDir);
+  assert.equal(uploads.includes(target), false);
+});
+
 section('Staff password protection');
 
 await check('STAFF_PASSWORD requires a matching x-staff-password header', async () => {
@@ -598,9 +754,40 @@ await check('STAFF_PASSWORD requires a matching x-staff-password header', async 
     const correct = await postPasswordUpload('classroom-secret');
     assert.equal(correct.status, 201);
     assert.equal(correct.json.ok, true);
+    const protectedId = correct.json.project.id;
 
     const list = await fetch(`${passwordBase}/api/projects`);
     assert.equal(list.status, 200);
+
+    const deleteUrl = `${passwordBase}/api/projects/${protectedId}`;
+    const deleteMissing = await fetch(deleteUrl, { method: 'DELETE' });
+    assert.equal(deleteMissing.status, 401);
+    const deleteWrong = await fetch(deleteUrl, {
+      method: 'DELETE',
+      headers: { 'x-staff-password': 'not-the-password' }
+    });
+    assert.equal(deleteWrong.status, 401);
+
+    // Rejected deletes must not remove the project.
+    const stillThere = await fetch(deleteUrl);
+    assert.equal(stillThere.status, 200);
+
+    const deleteCorrect = await fetch(deleteUrl, {
+      method: 'DELETE',
+      headers: { 'x-staff-password': 'classroom-secret' }
+    });
+    assert.equal(deleteCorrect.status, 200);
+    const deleteJson = await deleteCorrect.json();
+    assert.equal(deleteJson.ok, true);
+    assert.equal(deleteJson.deleted.id, protectedId);
+
+    const afterDelete = await fetch(deleteUrl);
+    assert.equal(afterDelete.status, 404);
+    const folderExists = await fsp
+      .stat(path.join(passwordRoot, 'uploads', protectedId))
+      .then(() => true)
+      .catch(() => false);
+    assert.equal(folderExists, false);
   } finally {
     passwordServer.kill();
     await new Promise((resolve) => {

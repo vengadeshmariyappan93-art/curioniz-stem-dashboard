@@ -184,6 +184,10 @@
                 <div class="serial-note" id="serial-note" hidden></div>
 
                 <div class="serial-toolbar">
+                  <div class="serial-mode-toggle" role="tablist" aria-label="Serial Monitor view">
+                    <button class="serial-mode-btn active" id="serial-mode-monitor" type="button" role="tab" aria-selected="true" aria-controls="serial-log">Monitor</button>
+                    <button class="serial-mode-btn" id="serial-mode-plotter" type="button" role="tab" aria-selected="false" aria-controls="serial-plotter">Plotter</button>
+                  </div>
                   <div class="field">
                     <label for="baud-rate">Baud rate</label>
                     <select id="baud-rate">
@@ -197,13 +201,54 @@
 
                 <pre class="serial-log" id="serial-log"><span class="serial-placeholder">Serial output appears here...</span></pre>
 
-                <div class="serial-send">
+                <div class="serial-plotter" id="serial-plotter" hidden>
+                  <div class="plot-head">
+                    <div class="plot-latest" id="plot-latest">Latest: waiting for numbers...</div>
+                    <div class="plot-actions">
+                      <button class="btn btn-secondary btn-sm" id="plot-pause" type="button">Pause</button>
+                      <button class="btn btn-ghost btn-sm" id="plot-clear" type="button">Clear</button>
+                    </div>
+                  </div>
+                  <div class="plot-canvas-wrap" id="plot-canvas-wrap">
+                    <span class="plot-axis-label plot-max" id="plot-max">max --</span>
+                    <span class="plot-axis-label plot-min" id="plot-min">min --</span>
+                    <canvas id="plot-canvas" width="900" height="260" aria-label="Serial plotter waveform graph"></canvas>
+                  </div>
+                  <p class="plot-hint">Send single numbers or comma-separated values from the Uno, for example <code>24.5,60</code>. Each value becomes a coloured wave, auto-scaled to the visible window.</p>
+                </div>
+
+                <div class="serial-send" id="serial-send">
                   <label class="visually-hidden" for="serial-input">Line to send to the Arduino</label>
                   <input id="serial-input" type="text" placeholder="Type a line to send to the Uno..." disabled>
                   <button class="btn btn-primary btn-sm" id="send-serial" type="button" disabled>Send</button>
                 </div>
               </div>
             </details>
+          </section>
+
+          <section class="card doubts-card" id="doubts-card" aria-labelledby="doubts-title">
+            <div class="section-head">
+              <div>
+                <p class="eyebrow">100% offline help</p>
+                <h2 id="doubts-title">Doubts &amp; Hints</h2>
+                <p>Ask about a pin, part, battery, GND, or an error. Answers are matched on this computer from this project's files and built-in hints.</p>
+              </div>
+            </div>
+
+            <div class="doubts-quick" id="doubts-quick" role="group" aria-label="Quick questions">
+              <button class="doubt-chip" type="button" data-doubt="Why this pin?">Why this pin?</button>
+              <button class="doubt-chip" type="button" data-doubt="Upload not working?">Upload not working?</button>
+              <button class="doubt-chip" type="button" data-doubt="Fix last compile error">Fix last compile error</button>
+              <button class="doubt-chip" type="button" data-doubt="How to change speed/delay?">How to change speed/delay?</button>
+            </div>
+
+            <form class="doubts-form" id="doubts-form" autocomplete="off">
+              <label class="visually-hidden" for="doubts-input">Ask a doubt about this project</label>
+              <input id="doubts-input" type="text" placeholder="Try: D6, battery, GND, or expected ';'" maxlength="300">
+              <button class="btn btn-primary btn-sm" id="doubts-ask" type="submit">Ask</button>
+            </form>
+
+            <div class="doubts-answer" id="doubts-answer" aria-live="polite"></div>
           </section>
         </div>
 

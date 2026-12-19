@@ -121,6 +121,7 @@
             <li><strong>wiring.csv</strong> with all 6 columns: <code>device</code>, <code>board_pin</code>, <code>device_pin</code>, <code>signal</code>, <code>voltage</code>, <code>why</code>.</li>
             <li>Every wiring row must have a non-empty <strong>why</strong> reason.</li>
             <li>At least one <code>.ino</code> sketch is recommended for the Mini-IDE.</li>
+            <li>Optional <code>doubts.json</code> or <code>doubts.txt</code> adds your own answers to the student <strong>Doubts &amp; Hints</strong> box.</li>
           </ul>
 
           <h3>Upload limits</h3>
@@ -160,6 +161,21 @@
         </div>
       </aside>
     </div>
+    <section class="card manage-card" id="manage-projects" aria-labelledby="manage-title">
+      <div class="manage-head">
+        <div>
+          <p class="eyebrow">Staff tools</p>
+          <h2 id="manage-title">Manage Existing Projects</h2>
+          <p>
+            Remove a project from the student list and delete its uploaded folder.
+            The staff password above is sent with deletes when the server requires one.
+          </p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="manage-refresh" type="button">Refresh list</button>
+      </div>
+      <div class="manage-status" id="manage-status" role="status" aria-live="polite"></div>
+      <ul class="manage-list" id="manage-list" aria-label="Uploaded projects"></ul>
+    </section>
   </main>
 
   <footer class="site-footer">

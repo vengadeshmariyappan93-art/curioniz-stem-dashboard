@@ -1,4 +1,5 @@
 import {
+  api,
   escapeHtml,
   formatBytes,
   projectUrl,
@@ -35,10 +36,16 @@ const progressWrap = document.getElementById('progress-wrap');
 const progressBar = document.getElementById('progress-bar');
 const result = document.getElementById('upload-result');
 const staffPassword = document.getElementById('staff-password');
+const manageList = document.getElementById('manage-list');
+const manageStatus = document.getElementById('manage-status');
+const manageRefresh = document.getElementById('manage-refresh');
 
 let selectedFiles = [];
 let selectedRoot = '';
 let uploading = false;
+let managedProjects = [];
+let pendingDeleteId = null;
+let deletingId = null;
 
 function stripCommonRoot(paths) {
   if (paths.length === 0) return { paths, root: '' };
@@ -317,6 +324,7 @@ function uploadProject() {
       resetButton.hidden = false;
       uploadButton.disabled = true;
       showToast('Project uploaded.', 'success');
+      loadManagedProjects();
       return;
     }
 
@@ -370,4 +378,148 @@ resetButton.addEventListener('click', () => {
   input.focus();
 });
 
+/* ------------------------------------------------------------------ */
+/* Manage existing projects (staff delete)                             */
+/* ------------------------------------------------------------------ */
+
+function setManageStatus(message, kind = '') {
+  manageStatus.textContent = message || '';
+  manageStatus.className = `manage-status${kind ? ` is-${kind}` : ''}`;
+}
+
+function manageItemHtml(project) {
+  const isPending = pendingDeleteId === project.id;
+  const isDeleting = deletingId === project.id;
+  const metaBits = [];
+  if (project.level) metaBits.push(escapeHtml(project.level));
+  if (project.time) metaBits.push(escapeHtml(project.time));
+  const fileCount = Number(project.fileCount);
+  if (Number.isFinite(fileCount)) {
+    metaBits.push(`${fileCount} file${fileCount === 1 ? '' : 's'}`);
+  }
+
+  const meta = [
+    metaBits.length > 0 ? metaBits.join(' &middot; ') : '',
+    `id: <code>${escapeHtml(project.id)}</code>`
+  ]
+    .filter(Boolean)
+    .join(' &middot; ');
+
+  const actions = isPending
+    ? `
+        <div class="manage-confirm">
+          <span class="manage-confirm-note">Delete "${escapeHtml(project.name)}" from the student list and its uploaded folder? This cannot be undone.</span>
+          <button class="btn btn-danger-solid btn-sm" type="button" data-action="confirm-delete" data-id="${escapeHtml(project.id)}"${isDeleting ? ' disabled' : ''}>${isDeleting ? 'Deleting...' : 'Confirm delete'}</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="cancel-delete"${isDeleting ? ' disabled' : ''}>Cancel</button>
+        </div>
+      `
+    : `
+        <a class="btn btn-secondary btn-sm" href="${escapeHtml(projectUrl(project.id))}">Open</a>
+        <button class="btn btn-danger btn-sm" type="button" data-action="ask-delete" data-id="${escapeHtml(project.id)}">Delete</button>
+      `;
+
+  return `
+    <li class="manage-item">
+      <div class="manage-item-main">
+        <span class="manage-item-name"><a href="${escapeHtml(projectUrl(project.id))}">${escapeHtml(project.name || project.id)}</a></span>
+        <span class="manage-item-meta">${meta}</span>
+      </div>
+      <div class="manage-item-actions">${actions}</div>
+    </li>
+  `;
+}
+
+function renderManageList() {
+  if (!Array.isArray(managedProjects) || managedProjects.length === 0) {
+    manageList.innerHTML = '<li class="manage-empty">No uploaded projects yet. Upload a folder above to add one.</li>';
+    return;
+  }
+  manageList.innerHTML = managedProjects.map(manageItemHtml).join('');
+}
+
+async function loadManagedProjects() {
+  manageRefresh.disabled = true;
+  if (managedProjects.length === 0) {
+    manageList.innerHTML = '<li class="manage-empty">Loading projects...</li>';
+  }
+
+  try {
+    const data = await api('/api/projects');
+    managedProjects = Array.isArray(data.projects) ? data.projects : [];
+    if (pendingDeleteId && !managedProjects.some((project) => project.id === pendingDeleteId)) {
+      pendingDeleteId = null;
+    }
+    renderManageList();
+  } catch (error) {
+    setManageStatus(`Could not load the project list: ${error.message}`, 'error');
+    manageList.innerHTML = '<li class="manage-empty">The project list could not be loaded.</li>';
+  } finally {
+    manageRefresh.disabled = false;
+  }
+}
+
+async function deleteManagedProject(id) {
+  if (deletingId) return;
+  const project = managedProjects.find((item) => item.id === id);
+  if (!project) return;
+
+  deletingId = id;
+  renderManageList();
+  setManageStatus(`Deleting "${project.name || id}"...`);
+
+  try {
+    const headers = {};
+    const password = staffPassword ? staffPassword.value.trim() : '';
+    if (password) headers['x-staff-password'] = password;
+
+    const data = await api(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers
+    });
+
+    managedProjects = managedProjects.filter((item) => item.id !== id);
+    pendingDeleteId = null;
+    setManageStatus(data.message || `Deleted "${project.name || id}".`, 'success');
+    showToast(`Project "${project.name || id}" deleted.`, 'success');
+  } catch (error) {
+    setManageStatus(`Could not delete "${project.name || id}": ${error.message}`, 'error');
+    showToast('Project was not deleted.', 'error');
+    if (error.status === 401 && staffPassword) {
+      staffPassword.focus();
+      staffPassword.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  } finally {
+    deletingId = null;
+    renderManageList();
+  }
+}
+
+manageList.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-action]');
+  if (!button || deletingId) return;
+
+  const id = button.dataset.id || '';
+  const action = button.dataset.action;
+
+  if (action === 'ask-delete') {
+    pendingDeleteId = id;
+    setManageStatus('');
+    renderManageList();
+    const confirmButton = manageList.querySelector('[data-action="confirm-delete"]');
+    if (confirmButton) confirmButton.focus();
+  } else if (action === 'cancel-delete') {
+    pendingDeleteId = null;
+    renderManageList();
+  } else if (action === 'confirm-delete') {
+    deleteManagedProject(id);
+  }
+});
+
+manageRefresh.addEventListener('click', () => {
+  if (deletingId) return;
+  pendingDeleteId = null;
+  loadManagedProjects();
+});
+
 renderSelection();
+loadManagedProjects();

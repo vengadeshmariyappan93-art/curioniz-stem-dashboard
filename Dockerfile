@@ -30,8 +30,9 @@ RUN set -eux; \
 RUN arduino-cli core update-index \
  && arduino-cli core install arduino:avr
 
-# Pre-install standard Curioniz workshop libraries.
-RUN arduino-cli lib update-index && arduino-cli lib install "Servo" "DHT sensor library" "LiquidCrystal I2C" "Adafruit SSD1306" "OneWire" "DallasTemperature" "MFRC522" "Keypad" "Adafruit NeoPixel"
+# Pre-install standard Curioniz workshop libraries, then print the installed list in the build log.
+RUN arduino-cli lib update-index && arduino-cli lib install "Servo" "DHT sensor library" "LiquidCrystal I2C" "Adafruit SSD1306" "OneWire" "DallasTemperature" "MFRC522" "Keypad" "Adafruit NeoPixel" \
+ && arduino-cli lib list
 
 WORKDIR /app
 

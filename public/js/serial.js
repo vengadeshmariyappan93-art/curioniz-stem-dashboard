@@ -117,6 +117,29 @@ export function parseIntelHex(text, maxBytes = UNO_APPLICATION_BYTES) {
   };
 }
 
+/**
+ * Extract plot values from one Serial line: a single number, whitespace-separated
+ * numbers, or comma/semicolon-separated values (labels such as "Temp: 24.5" are
+ * allowed). Used by the offline Serial Plotter.
+ */
+export function parsePlotValues(line) {
+  const values = [];
+  const parts = String(line ?? '').split(/[,;]+/);
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    if (/^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?)+$/.test(part)) {
+      for (const token of part.split(/\s+/)) values.push(Number(token));
+      continue;
+    }
+    const matches = part.match(/-?\d+(?:\.\d+)?/g);
+    if (matches && matches.length > 0) {
+      values.push(Number(matches[matches.length - 1]));
+    }
+  }
+  return values.filter((value) => Number.isFinite(value));
+}
+
 export class SerialLink {
   constructor(port) {
     this.port = port;
