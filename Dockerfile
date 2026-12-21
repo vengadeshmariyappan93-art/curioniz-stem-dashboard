@@ -32,7 +32,7 @@ RUN arduino-cli core update-index \
 
 # Pre-install standard Curioniz workshop libraries, then print the installed list in the build log.
 RUN arduino-cli lib update-index && arduino-cli lib install "Servo" "DHT sensor library" "LiquidCrystal I2C" "Adafruit SSD1306" "OneWire" "DallasTemperature" "MFRC522" "Keypad" "Adafruit NeoPixel" \
- && arduino-cli lib list
+ && arduino-cli lib install "Adafruit BMP280 Library" "Adafruit MPU6050" "NewPing" "MQUnifiedsensor" "U8g2" "FastLED" "AccelStepper" "PID" "IRremote" "RF24" "RadioHead" "PubSubClient" "ArduinoJson" "Blynk" "SparkFun MAX3010x Pulse and Proximity Sensor Library" "PulseSensor Playground" "HX711 Arduino Library" "arduinoFFT" && arduino-cli lib list
 
 WORKDIR /app
 
