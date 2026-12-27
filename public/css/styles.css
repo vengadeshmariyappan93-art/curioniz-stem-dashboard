@@ -2924,3 +2924,437 @@ button {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* PWA install button + staff sign-in + Workshop Access Control        */
+/* ------------------------------------------------------------------ */
+
+.site-nav {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+}
+
+.install-btn {
+  border-color: var(--purple-line);
+  background: #fbf9ff;
+  color: var(--purple-dark);
+}
+
+.install-btn:hover {
+  border-color: var(--purple);
+  background: var(--purple-soft);
+  color: var(--purple-dark);
+}
+
+.staff-password-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+
+.staff-password-field .staff-password-row input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: #1e293b;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.staff-password-row input:focus,
+.workshop-input-row input:focus,
+.workshop-input-row select:focus,
+.lock-input-row input:focus {
+  outline: 3px solid rgba(124, 58, 237, 0.25);
+  outline-offset: 1px;
+  border-color: var(--purple);
+}
+
+.staff-password-row input[aria-invalid="true"] {
+  border-color: #e79a93;
+  background: #fffbfa;
+}
+
+.staff-password-row .btn {
+  flex: none;
+  min-width: 82px;
+}
+
+.field-hint.is-active {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.field-hint.is-error {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.workshop-card {
+  min-width: 0;
+  margin-top: 26px;
+  padding: 24px;
+}
+
+.workshop-auth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 14px 16px;
+  border: 1px solid #f3d8a5;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: #1e293b;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.workshop-auth strong {
+  color: var(--amber-dark);
+}
+
+.workshop-auth p {
+  flex: 1 1 280px;
+  margin: 0;
+  color: #1e293b;
+}
+
+.workshop-auth .btn {
+  flex: none;
+}
+
+.workshop-body {
+  min-width: 0;
+}
+
+.workshop-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfaff;
+}
+
+.workshop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 750;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.workshop-pill::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.workshop-pill.is-open {
+  border-color: #b7e7d2;
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.workshop-pill.is-closed {
+  border-color: #f5c2bd;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.workshop-timer {
+  color: #1e293b;
+  font-size: 0.84rem;
+  font-weight: 650;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.workshop-timer.is-warning {
+  color: var(--amber-dark);
+}
+
+.workshop-timer.is-expired {
+  color: var(--red);
+}
+
+.workshop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.workshop-field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+
+.workshop-label,
+.workshop-field label {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.workshop-field .btn {
+  justify-self: start;
+}
+
+.workshop-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workshop-input-row input,
+.workshop-input-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: #1e293b;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.workshop-input-row .btn {
+  flex: none;
+}
+
+.workshop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.workshop-actions .field-hint {
+  flex: 1 1 240px;
+}
+
+.workshop-card .manage-status {
+  margin: 12px 0 0;
+}
+
+/* Workshop lock screen */
+
+.lock-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.lock-page .site-header {
+  position: static;
+}
+
+.lock-page .site-footer {
+  margin-top: auto;
+}
+
+.lock-shell {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 0 64px;
+}
+
+.lock-card {
+  width: min(640px, 100%);
+  min-width: 0;
+  padding: clamp(26px, 4vw, 40px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: var(--shadow-md);
+}
+
+.lock-card h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(1.6rem, 3.4vw, 2.3rem);
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+}
+
+.lock-lede {
+  margin: 12px 0 0;
+  color: #1e293b;
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
+.lock-note {
+  margin: 10px 0 0;
+  color: var(--amber-dark);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.lock-error {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid #f5c2bd;
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.lock-section {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.lock-section h2 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 1.02rem;
+  letter-spacing: -0.01em;
+}
+
+.lock-hint {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.lock-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lock-form label {
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.lock-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lock-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: #1e293b;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.lock-input-row .btn {
+  flex: none;
+}
+
+.lock-staff {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.lock-staff summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.lock-staff summary:hover {
+  color: var(--purple-dark);
+}
+
+.lock-staff .lock-form {
+  margin-top: 10px;
+}
+
+@media (max-width: 1020px) {
+  .workshop-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .header-inner {
+    padding: 8px 0;
+  }
+
+  .site-nav .install-btn {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 0.74rem;
+  }
+
+  .staff-password-row,
+  .workshop-input-row,
+  .lock-input-row {
+    flex-wrap: wrap;
+  }
+
+  .staff-password-row .btn,
+  .workshop-input-row .btn,
+  .lock-input-row .btn {
+    width: 100%;
+  }
+
+  .staff-password-field .staff-password-row input,
+  .workshop-input-row input,
+  .workshop-input-row select,
+  .lock-input-row input {
+    flex-basis: 100%;
+  }
+
+  .workshop-card {
+    padding: 20px 18px;
+  }
+
+  .lock-shell {
+    padding: 28px 0 40px;
+  }
+}

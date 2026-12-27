@@ -3,7 +3,8 @@
 An offline classroom web app for browsing STEM projects, viewing wiring diagrams generated
 from each project's `wiring.csv`, and editing/compiling/flashing Arduino Uno sketches from a
 built-in Mini-IDE with a Serial Monitor, a live Serial Plotter, and an offline Doubts & Hints
-box.
+box. Students can install it as a desktop PWA, and staff can open/close the workshop, set a
+temporary student passcode, add an auto-expire timer, or lock every student browser at once.
 
 There are **no AI models, external chat services, API keys, or npm dependencies**. The server
 uses only Node.js built-ins (multipart, YAML, and CSV parsing are implemented locally), and
@@ -33,12 +34,13 @@ Environment overrides:
 | --- | --- | --- |
 | `PORT` | `3000` | Listen port (`0` = random free port) |
 | `HOST` | `0.0.0.0` | Bind address |
-| `STORAGE_DIR` | app directory | Holds `data/` (project index) and `uploads/` |
-| `STAFF_PASSWORD` | unset | When set, uploads and staff deletes require the matching `x-staff-password` header |
+| `STORAGE_DIR` | app directory | Holds `data/` (project index and workshop state) and `uploads/` |
+| `STAFF_PASSWORD` | unset | When set, uploads, deletes, and Workshop Access Control require a staff sign-in (password field, lock page, or `x-staff-password` header) |
+| `SESSION_SECRET` | derived | Optional HMAC secret for signed staff/student session cookies (see Notes) |
 | `ARDUINO_DIRECTORIES_USER` | `/root/Arduino` | Arduino user folder; its `libraries` subfolder is passed to `arduino-cli` when present |
 
-The server creates `STORAGE_DIR/data/projects.json` and `STORAGE_DIR/uploads/<projectId>/`
-automatically.
+The server creates `STORAGE_DIR/data/projects.json`, `STORAGE_DIR/data/workshop.json` (default
+open workshop), and `STORAGE_DIR/uploads/<projectId>/` automatically.
 
 ## Docker
 
@@ -60,21 +62,92 @@ docker run --rm -p 3000:3000 -v curioniz-data:/data \
   -e STAFF_PASSWORD=choose-a-password curioniz-stem-dashboard
 ```
 
-Then enter the same password on the Staff Upload page. The same password protects both
-uploads and deleting existing projects. When `STAFF_PASSWORD` is unset, both stay open (the
-default for local classroom use).
+Then enter the same password in the Staff password row on the Staff Upload page (or under
+**Staff sign in** on the lock page) and choose **Sign in**. That signed staff session protects
+uploads, deletes, and the Workshop Access Control card. When `STAFF_PASSWORD` is unset, the
+dashboard and staff tools stay wide open with zero friction (the default for local classroom use).
 
 ## Pages
 
 - `/` — debounced (300 ms) fuzzy search over project names and `related_topics`, project cards.
 - `/upload` — staff folder upload with validation feedback and one-click sample downloads,
-  plus **Manage Existing Projects** with Refresh, Open, and a two-step Delete confirmation.
+  **Workshop Access Control** (open/close, temporary passcode, auto-expire, Lock All), and
+  **Manage Existing Projects** with Refresh, Open, and a two-step Delete confirmation.
 - `/project.html?id=<projectId>` — metadata, interactive wiring diagram, 6-column pin table,
   circuit-simulation status, parts list, file downloads, the Arduino Uno Mini-IDE, a Serial
   Monitor with an offline Serial Plotter tab, and **Doubts & Hints** below the Mini-IDE.
+- When the workshop is locked, `/` and `/project.html` show the clean Curioniz lock page
+  instead (“Workshop session closed — see you at the next Curioniz lab!”).
 
 Every displayed pin, voltage, and code value is read from the uploaded project files. Missing
 optional fields show "not in project files".
+
+## Workshop Access Lock
+
+Staff can control student access from the **Workshop Access Control** card on `/upload`, or from
+the subtle **Staff sign in** toggle on the lock page; no external service is involved.
+
+- **Open / Closed** — one click closes the dashboard for students or opens it again.
+- **Temporary student passcode** — optional. When set, new student browsers must enter it once
+  before opening the dashboard. Leave it blank for open access while the workshop is open.
+- **Auto-expire** — optional 1, 2, 4, or 8 hour timer (or No limit). When it runs out, students
+  are locked out until staff reopen the workshop.
+- **Lock All Students Now** — rotates the workshop session immediately, so every existing
+  student browser must unlock again (or enter the passcode when one is set).
+- The card shows live Open/Closed status and the remaining time, and is always staff-protected
+  when `STAFF_PASSWORD` is set.
+
+How access is enforced:
+
+- With `STAFF_PASSWORD` unset the dashboard stays open; no sign-in is needed for anything.
+- With `STAFF_PASSWORD` set, staff sign in with it on `/upload` or from the lock page. A
+  successful sign-in sets an HttpOnly, `SameSite=Lax` signed staff cookie that always bypasses
+  the lock and auto-expire timer. `x-staff-password` also works for scripts and upload APIs.
+- Student browsers receive an HttpOnly, `SameSite=Lax` signed cookie tied to the current
+  `sessionId` in `data/workshop.json`. It is only valid while the workshop is open and any
+  auto-expire timer has not finished.
+- Closing the workshop, Lock All, or reopening from closed/expired rotates `sessionId`, which
+  immediately invalidates every existing student cookie.
+- Protected pages and APIs: `/`, `/index.html`, `/project.html`, `/api/projects*`,
+  `/api/samples/*`, and `/api/compile`. Locked API calls return HTTP 403 JSON with `code` set to
+  `WORKSHOP_CLOSED`, `WORKSHOP_EXPIRED`, or `WORKSHOP_PASSCODE_REQUIRED`.
+- Still reachable while locked: `/api/health`, `/manifest.json`, `/sw.js`, `/icons/*`,
+  `/logo-curioniz.jpeg`, `/css/styles.css`, and `/upload` (uploads and deletes still require
+  staff authentication when `STAFF_PASSWORD` is set).
+- The lock page offers the passcode form when a temporary passcode is set; entering the correct
+  passcode gives that browser a fresh student session (reopening a closed or expired workshop
+  with a new `sessionId`). Otherwise it shows only the closed message and staff sign-in toggle.
+
+Workshop state lives in `STORAGE_DIR/data/workshop.json`:
+
+```json
+{
+  "open": true,
+  "sessionId": "random hex id",
+  "expiresAt": null,
+  "passcode": ""
+}
+```
+
+Endpoints (all local, JSON): `POST /api/staff/signin`, `GET /api/workshop/status`,
+`POST|PATCH|PUT /api/workshop/settings`, `POST /api/workshop/lock-all`, and
+`POST /api/workshop/unlock`.
+
+## Install as a desktop app (PWA)
+
+The dashboard, project page, and upload page link a web app manifest (`/manifest.json`) and
+register a service worker (`/sw.js`), so Chrome or Edge can install Curioniz as a standalone
+desktop app:
+
+- Manifest: name **Curioniz STEM Dashboard**, short name **Curioniz**, `display: "standalone"`,
+  `start_url: "/"`, theme color `#7c3aed`, background `#ffffff`.
+- Icons: square 192×192 and 512×512 PNGs in `public/icons/` (the 512 icon is also `maskable`).
+- The service worker never caches pages, HTML, `/api/*`, the manifest, or itself; those always
+  use the network, so the workshop lock and fresh project data cannot go stale. Only static
+  CSS, JS, icons, and the logo are cached with network-first and an offline cache fallback.
+- A subtle **Install App** button in the header stays hidden until the browser fires
+  `beforeinstallprompt`; clicking it opens the browser's install prompt. It is hidden when
+  already running as an installed app.
 
 ## Project folder format
 
@@ -163,7 +236,11 @@ checks static pages, the seeded project, sample downloads, Arduino library detec
 `--libraries` arguments, compile success/failure behavior, plot-number parsing, upload
 validation (extensions, missing metadata, wiring columns, empty `why`, traversal,
 absolute/drive paths, size limits, multipart ordering), doubts file extraction, staff delete
-validation, indexing, folder removal and password protection, and a full valid upload.
+validation, indexing, folder removal and password protection, and a full valid upload. It also
+checks the PWA manifest, square PNG icons, safe service worker rules, and page PWA tags, plus
+Workshop Access Lock behavior: closed lock page and 403 JSON APIs, passcode unlock, staff cookie
+bypass, session rotation invalidating student cookies, auto-expire lockout, and reachability of
+health/manifest/icons/CSS/upload while locked.
 
 `node --check` is enough to syntax-check every module:
 
@@ -180,3 +257,7 @@ Get-ChildItem -Recurse -File -Include *.js,*.mjs public,tests | ForEach-Object {
   disable USB controls.
 - Actual flashing requires a physical Arduino Uno with Optiboot; it cannot be verified without
   hardware.
+- Staff and student session cookies are HttpOnly, `SameSite=Lax`, signed HMAC tokens (`Secure`
+  is added when the request is HTTPS). Set `SESSION_SECRET` to choose the HMAC secret; when
+  unset, the server derives one from `STAFF_PASSWORD`, or uses a random per-process secret when
+  no staff password is set.

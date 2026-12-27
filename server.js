@@ -30,10 +30,17 @@ const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || ROOT);
 const DATA_DIR = path.join(STORAGE_DIR, 'data');
 const UPLOADS_DIR = path.join(STORAGE_DIR, 'uploads');
 const PROJECTS_FILE = path.join(DATA_DIR, 'projects.json');
+const WORKSHOP_FILE = path.join(DATA_DIR, 'workshop.json');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 3000);
 const STAFF_PASSWORD = process.env.STAFF_PASSWORD || '';
+const SESSION_SECRET = process.env.SESSION_SECRET || '';
+
+const STAFF_COOKIE = 'curioniz_staff';
+const STUDENT_COOKIE = 'curioniz_student';
+const STAFF_COOKIE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const STUDENT_COOKIE_TTL_MS = 12 * 60 * 60 * 1000;
 
 const MAX_FILE_BYTES = 1 * 1024 * 1024; // 1 MB per file
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024; // 10 MB per upload
@@ -327,23 +334,46 @@ function stripBom(text) {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+function timingSafeTextEqual(left, right) {
+  const a = Buffer.from(String(left ?? ''), 'utf8');
+  const b = Buffer.from(String(right ?? ''), 'utf8');
+  if (a.length !== b.length) {
+    // Perform a same-cost comparison even when lengths differ.
+    crypto.timingSafeEqual(b, b);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
 /**
- * Staff uploads are open by default. When STAFF_PASSWORD is set, every upload
- * and project delete must include a matching x-staff-password header.
+ * Staff uploads are open by default. When STAFF_PASSWORD is set, every upload,
+ * project delete, and workshop control requires either the x-staff-password
+ * header or a signed staff session cookie. A valid header also issues the
+ * HttpOnly staff cookie for the rest of the browser session.
  */
-function requireStaffPassword(req) {
+function requireStaffPassword(req, res) {
   if (!STAFF_PASSWORD) return;
 
-  const header = req.headers['x-staff-password'];
-  const provided = Buffer.from(typeof header === 'string' ? header : '');
-  const expected = Buffer.from(STAFF_PASSWORD);
-
-  if (
-    provided.length !== expected.length ||
-    !crypto.timingSafeEqual(provided, expected)
-  ) {
-    throw httpError(401, 'Staff password is missing or incorrect.');
+  if (hasValidStaffCookie(req)) return;
+  if (hasValidStaffHeader(req)) {
+    setStaffCookie(req, res);
+    return;
   }
+
+  throw httpError(401, 'Staff password is missing or incorrect.');
+}
+
+function requireWorkshopStaff(req, res) {
+  if (!STAFF_PASSWORD) {
+    if (!hasValidStaffCookie(req)) setStaffCookie(req, res);
+    return;
+  }
+  if (hasValidStaffCookie(req)) return;
+  if (hasValidStaffHeader(req)) {
+    setStaffCookie(req, res);
+    return;
+  }
+  throw httpError(401, 'Staff password is missing or incorrect.');
 }
 
 function decodeUtf8(buffer) {
@@ -988,6 +1018,639 @@ function createUploadLock() {
 
 const withUploadLock = createUploadLock();
 
+/* ------------------------------------------------------------------ */
+/* Workshop access lock: signed sessions, gate state, lock page        */
+/* ------------------------------------------------------------------ */
+
+const SESSION_SECRET_VALUE =
+  SESSION_SECRET ||
+  (STAFF_PASSWORD
+    ? 'curioniz-stem-dashboard-session'
+    : crypto.randomBytes(32).toString('hex'));
+
+const SESSION_KEY = crypto
+  .createHmac('sha256', SESSION_SECRET_VALUE)
+  .update(`workshop-cookie-v1:${STAFF_PASSWORD}`)
+  .digest();
+
+function defaultWorkshop() {
+  return {
+    open: true,
+    sessionId: crypto.randomBytes(18).toString('hex'),
+    expiresAt: null,
+    passcode: ''
+  };
+}
+
+function normalizeWorkshop(raw) {
+  const fallback = defaultWorkshop();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+
+  let expiresAt = null;
+  if (typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt)) {
+    expiresAt = raw.expiresAt;
+  } else if (typeof raw.expiresAt === 'string' && raw.expiresAt.trim()) {
+    const parsed = Date.parse(raw.expiresAt);
+    if (Number.isFinite(parsed)) expiresAt = parsed;
+  }
+
+  return {
+    open: typeof raw.open === 'boolean' ? raw.open : true,
+    sessionId:
+      typeof raw.sessionId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(raw.sessionId)
+        ? raw.sessionId
+        : fallback.sessionId,
+    expiresAt,
+    passcode:
+      typeof raw.passcode === 'string'
+        ? raw.passcode.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64)
+        : ''
+  };
+}
+
+async function writeWorkshop(settings) {
+  await fsp.mkdir(DATA_DIR, { recursive: true });
+  const tmp = `${WORKSHOP_FILE}.${process.pid}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify(settings, null, 2), 'utf8');
+  await fsp.rename(tmp, WORKSHOP_FILE);
+}
+
+async function readWorkshop() {
+  let raw;
+  try {
+    raw = await fsp.readFile(WORKSHOP_FILE, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      const initial = defaultWorkshop();
+      await writeWorkshop(initial);
+      return initial;
+    }
+    throw err;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stripBom(raw));
+  } catch (err) {
+    console.error(`data/workshop.json is not valid JSON (${err.message}); using the default open workshop.`);
+    const repaired = defaultWorkshop();
+    await writeWorkshop(repaired);
+    return repaired;
+  }
+
+  return normalizeWorkshop(parsed);
+}
+
+let workshopLockTail = Promise.resolve();
+function withWorkshopLock(task) {
+  const run = workshopLockTail.then(task, task);
+  workshopLockTail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+function workshopState(settings, now = Date.now()) {
+  const expired = settings.expiresAt !== null && settings.expiresAt <= now;
+  const open = Boolean(settings.open) && !expired;
+  const remainingMs = settings.expiresAt !== null ? Math.max(0, settings.expiresAt - now) : null;
+  return {
+    open,
+    rawOpen: Boolean(settings.open),
+    expired,
+    expiresAt: settings.expiresAt,
+    remainingMs
+  };
+}
+
+function staffWorkshopView(settings, now = Date.now()) {
+  const state = workshopState(settings, now);
+  return {
+    open: state.open,
+    rawOpen: state.rawOpen,
+    expired: state.expired,
+    expiresAt: settings.expiresAt,
+    remainingMs: state.remainingMs,
+    passcode: settings.passcode,
+    passcodeSet: Boolean(settings.passcode),
+    sessionId: settings.sessionId,
+    staffPasswordRequired: Boolean(STAFF_PASSWORD)
+  };
+}
+
+function publicWorkshopView(settings, now = Date.now()) {
+  const state = workshopState(settings, now);
+  return {
+    open: state.open,
+    expired: state.expired,
+    expiresAt: settings.expiresAt,
+    remainingMs: state.remainingMs,
+    passcodeSet: Boolean(settings.passcode)
+  };
+}
+
+function signSessionToken(payload) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto.createHmac('sha256', SESSION_KEY).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+
+function verifySessionToken(token) {
+  if (typeof token !== 'string') return null;
+  const separator = token.lastIndexOf('.');
+  if (separator <= 0) return null;
+  const body = token.slice(0, separator);
+  const signature = token.slice(separator + 1);
+  const expected = crypto.createHmac('sha256', SESSION_KEY).update(body).digest('base64url');
+  if (!timingSafeTextEqual(signature, expected)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload || typeof payload !== 'object') return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(req) {
+  const cookieHeader = req.headers.cookie;
+  const cookies = {};
+  if (typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator <= 0) continue;
+    const name = part.slice(0, separator).trim();
+    const rawValue = part.slice(separator + 1).trim();
+    if (!name) continue;
+    try {
+      cookies[name] = decodeURIComponent(rawValue);
+    } catch {
+      cookies[name] = rawValue;
+    }
+  }
+  return cookies;
+}
+
+function appendSetCookie(res, cookie) {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', [cookie]);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookie]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookie]);
+  }
+}
+
+function requestIsHttps(req) {
+  if (req.socket && req.socket.encrypted) return true;
+  const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return forwarded === 'https';
+}
+
+function writeCookie(req, res, name, value, maxAgeMs) {
+  const seconds = Math.max(0, Math.floor(maxAgeMs / 1000));
+  const expires = new Date(Date.now() + Math.max(0, maxAgeMs)).toUTCString();
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${seconds}`,
+    `Expires=${expires}`
+  ];
+  if (requestIsHttps(req)) parts.push('Secure');
+  appendSetCookie(res, parts.join('; '));
+}
+
+function setStaffCookie(req, res) {
+  const token = signSessionToken({ role: 'staff', exp: Date.now() + STAFF_COOKIE_TTL_MS });
+  writeCookie(req, res, STAFF_COOKIE, token, STAFF_COOKIE_TTL_MS);
+}
+
+function hasValidStaffCookie(req) {
+  const token = parseCookies(req)[STAFF_COOKIE];
+  const payload = verifySessionToken(token);
+  return Boolean(payload && payload.role === 'staff');
+}
+
+function hasValidStaffHeader(req) {
+  if (!STAFF_PASSWORD) return false;
+  const header = req.headers['x-staff-password'];
+  if (typeof header !== 'string') return false;
+  return timingSafeTextEqual(header, STAFF_PASSWORD);
+}
+
+function isStaffBypass(req, res) {
+  if (hasValidStaffCookie(req)) return true;
+  if (hasValidStaffHeader(req)) {
+    setStaffCookie(req, res);
+    return true;
+  }
+  return false;
+}
+
+function hasValidStudentCookie(req, settings, now = Date.now()) {
+  const state = workshopState(settings, now);
+  if (!state.open) return false;
+  const token = parseCookies(req)[STUDENT_COOKIE];
+  const payload = verifySessionToken(token);
+  return Boolean(payload && payload.role === 'student' && payload.sid === settings.sessionId);
+}
+
+function issueStudentCookie(req, res, settings, now = Date.now()) {
+  const state = workshopState(settings, now);
+  if (!state.open) return false;
+  let ttlMs = STUDENT_COOKIE_TTL_MS;
+  if (settings.expiresAt !== null) {
+    ttlMs = Math.max(0, Math.min(ttlMs, settings.expiresAt - now));
+  }
+  if (ttlMs <= 0) return false;
+  const token = signSessionToken({
+    role: 'student',
+    sid: settings.sessionId,
+    exp: now + ttlMs
+  });
+  writeCookie(req, res, STUDENT_COOKIE, token, ttlMs);
+  return true;
+}
+
+function buildLockPageHtml(reason, settings) {
+  const closed = reason === 'closed' || reason === 'expired';
+  const expired = reason === 'expired';
+  const hasPasscode = Boolean(settings.passcode);
+
+  const pageTitle = closed
+    ? 'Workshop session closed &middot; Curioniz'
+    : 'Workshop passcode &middot; Curioniz';
+  const heading = closed ? 'Workshop session closed' : 'Workshop passcode required';
+  const lede = closed
+    ? 'Workshop session closed &mdash; see you at the next Curioniz lab!'
+    : 'This Curioniz workshop is open. Enter the temporary passcode from your instructor to open the project dashboard.';
+  const note = expired
+    ? '<p class="lock-note">The auto-expire timer has finished, so student access is paused.</p>'
+    : '';
+  const passcodeSection = hasPasscode
+    ? `
+        <section class="lock-section" aria-labelledby="lock-passcode-title">
+          <h2 id="lock-passcode-title">${closed ? 'Join with a passcode' : 'Student passcode'}</h2>
+          ${closed ? '<p class="lock-hint">Have the temporary passcode from your instructor? Enter it to resume this lab session.</p>' : ''}
+          <form class="lock-form" id="lock-passcode-form" autocomplete="off">
+            <label for="lock-passcode">Workshop passcode</label>
+            <div class="lock-input-row">
+              <input id="lock-passcode" name="passcode" type="password" maxlength="64" placeholder="Enter passcode (for example LAB101)" autocomplete="off" required>
+              <button class="btn btn-primary" id="lock-passcode-submit" type="submit">Unlock</button>
+            </div>
+          </form>
+        </section>`
+    : '';
+
+  const staffFields = STAFF_PASSWORD
+    ? `
+          <label for="lock-staff-password">Staff password</label>
+          <div class="lock-input-row">
+            <input id="lock-staff-password" name="staffPassword" type="password" autocomplete="current-password" placeholder="Enter staff password" required>
+            <button class="btn btn-secondary" id="lock-staff-submit" type="submit">Sign in</button>
+          </div>`
+    : `
+          <p class="lock-hint">No staff password is set on this local server.</p>
+          <div class="lock-input-row">
+            <button class="btn btn-secondary" id="lock-staff-submit" type="submit">Enter staff workspace</button>
+          </div>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Curioniz STEM Project Dashboard workshop access.">
+  <meta name="theme-color" content="#7c3aed">
+  <title>${pageTitle}</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="lock-page">
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">
+        <img src="/logo-curioniz.jpeg" alt="Curioniz">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">STEM Project Dashboard</span>
+      </span>
+      <span class="offline-chip">100% offline</span>
+    </div>
+  </header>
+
+  <main class="container lock-shell">
+    <section class="lock-card" id="workshop-lock" aria-labelledby="lock-title" data-lock-reason="${reason}">
+      <p class="eyebrow">Curioniz workshop access</p>
+      <h1 id="lock-title">${heading}</h1>
+      <p class="lock-lede">${lede}</p>
+      ${note}
+      <div class="lock-error" id="lock-error" role="alert" hidden></div>
+      ${passcodeSection}
+      <details class="lock-staff">
+        <summary>Staff sign in</summary>
+        <form class="lock-form" id="lock-staff-form" autocomplete="off">
+          ${staffFields}
+        </form>
+      </details>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="footer-mark"><span aria-hidden="true"></span>Curioniz</span>
+      <span>Workshop access is managed locally on this classroom server</span>
+    </div>
+  </footer>
+
+  <script src="/js/lock.js" defer></script>
+</body>
+</html>`;
+}
+
+function sendLockPage(req, res, reason, settings) {
+  const body = Buffer.from(buildLockPageHtml(reason, settings), 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    Vary: 'Cookie'
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(body);
+}
+
+function isProtectedPagePath(pathname) {
+  return (
+    pathname === '/' ||
+    pathname === '/index.html' ||
+    pathname === '/project' ||
+    pathname === '/project/' ||
+    pathname === '/project.html'
+  );
+}
+
+function isProtectedApiPath(pathname) {
+  return (
+    pathname === '/api/compile' ||
+    pathname.startsWith('/api/projects') ||
+    pathname.startsWith('/api/samples/')
+  );
+}
+
+async function enforceWorkshopGate(req, res, method, pathname) {
+  const protectedApi = isProtectedApiPath(pathname);
+  const protectedPage = (method === 'GET' || method === 'HEAD') && isProtectedPagePath(pathname);
+  if (!protectedApi && !protectedPage) return true;
+
+  const settings = await readWorkshop();
+  const now = Date.now();
+  const state = workshopState(settings, now);
+
+  // Staff sessions always bypass the lock and timer.
+  if (isStaffBypass(req, res)) return true;
+
+  const studentValid = hasValidStudentCookie(req, settings, now);
+
+  if (state.open) {
+    if (!settings.passcode) {
+      if (!studentValid) issueStudentCookie(req, res, settings, now);
+      return true;
+    }
+    if (studentValid) return true;
+
+    if (protectedApi) {
+      sendJson(res, 403, {
+        ok: false,
+        code: 'WORKSHOP_PASSCODE_REQUIRED',
+        error: 'A workshop passcode is required. Ask your instructor for the temporary passcode.'
+      });
+    } else {
+      sendLockPage(req, res, 'passcode', settings);
+    }
+    return false;
+  }
+
+  if (protectedApi) {
+    sendJson(res, 403, {
+      ok: false,
+      code: state.expired ? 'WORKSHOP_EXPIRED' : 'WORKSHOP_CLOSED',
+      error: state.expired
+        ? 'The workshop session has expired. Ask staff to reopen the workshop.'
+        : 'The workshop session is closed. Ask staff to reopen it.'
+    });
+  } else {
+    sendLockPage(req, res, state.expired ? 'expired' : 'closed', settings);
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* Workshop endpoints                                                  */
+/* ------------------------------------------------------------------ */
+
+async function handleStaffSignin(req, res) {
+  if (!STAFF_PASSWORD) {
+    if (!hasValidStaffCookie(req)) setStaffCookie(req, res);
+    sendJson(res, 200, {
+      ok: true,
+      staff: true,
+      message: 'No staff password is set on this local server; staff tools are open.'
+    });
+    return;
+  }
+
+  let provided = typeof req.headers['x-staff-password'] === 'string'
+    ? req.headers['x-staff-password']
+    : '';
+
+  if (!provided) {
+    try {
+      const raw = await readBody(req, 16 * 1024);
+      if (raw.length > 0) {
+        const payload = JSON.parse(raw.toString('utf8'));
+        if (payload && typeof payload.password === 'string') provided = payload.password;
+        else if (payload && typeof payload.staffPassword === 'string') provided = payload.staffPassword;
+      }
+    } catch {
+      /* fall through to the missing-password response */
+    }
+  }
+
+  if (!timingSafeTextEqual(provided, STAFF_PASSWORD)) {
+    throw httpError(401, 'Staff password is missing or incorrect.');
+  }
+
+  setStaffCookie(req, res);
+  sendJson(res, 200, { ok: true, staff: true, message: 'Staff session signed in.' });
+}
+
+async function handleWorkshopStatus(req, res) {
+  requireWorkshopStaff(req, res);
+  const settings = await readWorkshop();
+  sendJson(res, 200, { ok: true, workshop: staffWorkshopView(settings) });
+}
+
+async function handleWorkshopSettings(req, res) {
+  requireWorkshopStaff(req, res);
+
+  const raw = await readBody(req, 32 * 1024);
+  let payload;
+  try {
+    payload = JSON.parse(stripBom(raw.toString('utf8')));
+  } catch {
+    throw httpError(400, 'The workshop request must be valid JSON.');
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw httpError(400, 'The workshop request must be a JSON object.');
+  }
+
+  const hasOpen = Object.prototype.hasOwnProperty.call(payload, 'open');
+  const hasPasscode = Object.prototype.hasOwnProperty.call(payload, 'passcode');
+  const hasExpireHours = Object.prototype.hasOwnProperty.call(payload, 'expireHours');
+
+  if (hasOpen && typeof payload.open !== 'boolean') {
+    throw httpError(400, '"open" must be true or false.');
+  }
+  if (hasPasscode && typeof payload.passcode !== 'string') {
+    throw httpError(400, '"passcode" must be a string.');
+  }
+
+  let expireMs = null;
+  if (hasExpireHours) {
+    const hours = payload.expireHours === null ? 0 : Number(payload.expireHours);
+    if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 365) {
+      throw httpError(400, '"expireHours" must be a number between 0 and 8760.');
+    }
+    expireMs = hours > 0 ? Math.round(hours * 60 * 60 * 1000) : 0;
+  }
+
+  if (!hasOpen && !hasPasscode && !hasExpireHours) {
+    throw httpError(400, 'Send open, passcode, or expireHours to update the workshop.');
+  }
+
+  const updated = await withWorkshopLock(async () => {
+    const current = await readWorkshop();
+    const now = Date.now();
+    const before = workshopState(current, now);
+    const next = { ...current };
+
+    if (hasPasscode) {
+      next.passcode = payload.passcode.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64);
+    }
+
+    if (hasOpen) {
+      if (payload.open) {
+        if (!before.open) {
+          // Reopening a closed or expired workshop starts a fresh student session.
+          next.sessionId = crypto.randomBytes(18).toString('hex');
+        }
+        next.open = true;
+        if (hasExpireHours) {
+          next.expiresAt = expireMs > 0 ? now + expireMs : null;
+        } else if (next.expiresAt !== null && next.expiresAt <= now) {
+          next.expiresAt = null;
+        }
+      } else {
+        if (before.open || current.open) {
+          // Closing immediately invalidates every existing student cookie.
+          next.sessionId = crypto.randomBytes(18).toString('hex');
+        }
+        next.open = false;
+        if (hasExpireHours) {
+          next.expiresAt = expireMs > 0 ? now + expireMs : null;
+        }
+      }
+    } else if (hasExpireHours) {
+      next.expiresAt = expireMs > 0 ? now + expireMs : null;
+    }
+
+    await writeWorkshop(next);
+    return next;
+  });
+
+  sendJson(res, 200, {
+    ok: true,
+    message: 'Workshop access settings saved.',
+    workshop: staffWorkshopView(updated)
+  });
+}
+
+async function handleWorkshopLockAll(req, res) {
+  requireWorkshopStaff(req, res);
+
+  const updated = await withWorkshopLock(async () => {
+    const current = await readWorkshop();
+    const next = {
+      ...current,
+      sessionId: crypto.randomBytes(18).toString('hex')
+    };
+    await writeWorkshop(next);
+    return next;
+  });
+
+  sendJson(res, 200, {
+    ok: true,
+    message: 'All existing student sessions were locked out.',
+    workshop: staffWorkshopView(updated)
+  });
+}
+
+async function handleWorkshopUnlock(req, res) {
+  const raw = await readBody(req, 16 * 1024);
+  let payload;
+  try {
+    payload = JSON.parse(stripBom(raw.toString('utf8')));
+  } catch {
+    throw httpError(400, 'The unlock request must be valid JSON.');
+  }
+  const provided = payload && typeof payload.passcode === 'string' ? payload.passcode.trim() : '';
+
+  const unlocked = await withWorkshopLock(async () => {
+    const current = await readWorkshop();
+    if (!current.passcode) {
+      throw httpError(400, 'No temporary workshop passcode is set for this session.');
+    }
+    if (!timingSafeTextEqual(provided, current.passcode)) {
+      throw httpError(401, 'That workshop passcode is not correct.');
+    }
+
+    const now = Date.now();
+    const before = workshopState(current, now);
+    if (!before.open) {
+      const next = {
+        ...current,
+        open: true,
+        expiresAt: null,
+        sessionId: crypto.randomBytes(18).toString('hex')
+      };
+      await writeWorkshop(next);
+      return next;
+    }
+    return current;
+  });
+
+  const now = Date.now();
+  if (!issueStudentCookie(req, res, unlocked, now)) {
+    throw httpError(403, 'The workshop session is closed.');
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    message: 'Workshop unlocked for this browser.',
+    workshop: publicWorkshopView(unlocked, now)
+  });
+}
+
 function summaryFromProject(project) {
   return {
     id: project.id,
@@ -1091,7 +1754,7 @@ function parseMultipart(body, boundary) {
 }
 
 async function handleUpload(req, res) {
-  requireStaffPassword(req);
+  requireStaffPassword(req, res);
 
   const contentType = req.headers['content-type'] || '';
   const boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
@@ -1414,7 +2077,7 @@ async function handleProjectDetail(res, id) {
 }
 
 async function handleDeleteProject(req, res, rawId) {
-  requireStaffPassword(req);
+  requireStaffPassword(req, res);
 
   let id;
   try {
@@ -1785,10 +2448,41 @@ async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
+  // Workshop Access Lock: pages show the lock screen and protected APIs
+  // answer 403 JSON while the workshop is closed, expired, or passcode-locked.
+  if (!(await enforceWorkshopGate(req, res, method, pathname))) return;
+
   if (pathname === '/api/health') {
     if (method !== 'GET') throw httpError(405, 'Method not allowed.');
     sendJson(res, 200, { ok: true, service: 'curioniz-stem-dashboard' });
     return;
+  }
+
+  if (pathname === '/api/staff/signin') {
+    if (method !== 'POST') throw httpError(405, 'Method not allowed.');
+    return handleStaffSignin(req, res);
+  }
+
+  if (pathname === '/api/workshop/status') {
+    if (method !== 'GET') throw httpError(405, 'Method not allowed.');
+    return handleWorkshopStatus(req, res);
+  }
+
+  if (pathname === '/api/workshop/settings') {
+    if (method !== 'POST' && method !== 'PATCH' && method !== 'PUT') {
+      throw httpError(405, 'Method not allowed.');
+    }
+    return handleWorkshopSettings(req, res);
+  }
+
+  if (pathname === '/api/workshop/lock-all') {
+    if (method !== 'POST') throw httpError(405, 'Method not allowed.');
+    return handleWorkshopLockAll(req, res);
+  }
+
+  if (pathname === '/api/workshop/unlock') {
+    if (method !== 'POST') throw httpError(405, 'Method not allowed.');
+    return handleWorkshopUnlock(req, res);
   }
 
   if (pathname === '/api/projects') {
@@ -1870,6 +2564,7 @@ async function main() {
   }
 
   await ensureSeedProject();
+  await readWorkshop(); // Create data/workshop.json with the default open workshop.
   await logArduinoLibraryStatus();
 
   const server = http.createServer((req, res) => {

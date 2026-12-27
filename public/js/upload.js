@@ -39,6 +39,24 @@ const staffPassword = document.getElementById('staff-password');
 const manageList = document.getElementById('manage-list');
 const manageStatus = document.getElementById('manage-status');
 const manageRefresh = document.getElementById('manage-refresh');
+const staffSignInButton = document.getElementById('staff-signin');
+const staffSessionState = document.getElementById('staff-session-state');
+const workshopAuth = document.getElementById('workshop-auth');
+const workshopAuthFocus = document.getElementById('workshop-auth-focus');
+const workshopBody = document.getElementById('workshop-body');
+const workshopRefresh = document.getElementById('workshop-refresh');
+const workshopMessage = document.getElementById('workshop-message');
+const workshopStatePill = document.getElementById('workshop-state-pill');
+const workshopTimer = document.getElementById('workshop-timer');
+const workshopToggle = document.getElementById('workshop-toggle');
+const workshopToggleHint = document.getElementById('workshop-toggle-hint');
+const workshopPasscodeForm = document.getElementById('workshop-passcode-form');
+const workshopPasscode = document.getElementById('workshop-passcode');
+const workshopPasscodeSave = document.getElementById('workshop-passcode-save');
+const workshopExpireForm = document.getElementById('workshop-expire-form');
+const workshopExpire = document.getElementById('workshop-expire');
+const workshopExpireSave = document.getElementById('workshop-expire-save');
+const workshopLockAll = document.getElementById('workshop-lock-all');
 
 let selectedFiles = [];
 let selectedRoot = '';
@@ -46,6 +64,11 @@ let uploading = false;
 let managedProjects = [];
 let pendingDeleteId = null;
 let deletingId = null;
+let staffSignedIn = false;
+let staffSigningIn = false;
+let workshopState = null;
+let workshopBusy = false;
+let expirySyncing = false;
 
 function stripCommonRoot(paths) {
   if (paths.length === 0) return { paths, root: '' };
@@ -324,6 +347,7 @@ function uploadProject() {
       resetButton.hidden = false;
       uploadButton.disabled = true;
       showToast('Project uploaded.', 'success');
+      if (!staffSignedIn) loadWorkshopStatus({ silent: true });
       loadManagedProjects();
       return;
     }
@@ -451,8 +475,17 @@ async function loadManagedProjects() {
     }
     renderManageList();
   } catch (error) {
-    setManageStatus(`Could not load the project list: ${error.message}`, 'error');
-    manageList.innerHTML = '<li class="manage-empty">The project list could not be loaded.</li>';
+    if (error.status === 401 || error.status === 403) {
+      setManageStatus(
+        'Staff sign-in is required to manage projects while the workshop is closed or passcode-protected.',
+        'error'
+      );
+      manageList.innerHTML =
+        '<li class="manage-empty">Enter the staff password above and choose Sign in to view and delete projects.</li>';
+    } else {
+      setManageStatus(`Could not load the project list: ${error.message}`, 'error');
+      manageList.innerHTML = '<li class="manage-empty">The project list could not be loaded.</li>';
+    }
   } finally {
     manageRefresh.disabled = false;
   }
@@ -481,6 +514,7 @@ async function deleteManagedProject(id) {
     pendingDeleteId = null;
     setManageStatus(data.message || `Deleted "${project.name || id}".`, 'success');
     showToast(`Project "${project.name || id}" deleted.`, 'success');
+    if (!staffSignedIn) loadWorkshopStatus({ silent: true });
   } catch (error) {
     setManageStatus(`Could not delete "${project.name || id}": ${error.message}`, 'error');
     showToast('Project was not deleted.', 'error');
@@ -521,5 +555,404 @@ manageRefresh.addEventListener('click', () => {
   loadManagedProjects();
 });
 
-renderSelection();
-loadManagedProjects();
+/* ------------------------------------------------------------------ */
+/* Staff session (signed HttpOnly cookie from STAFF_PASSWORD)          */
+/* ------------------------------------------------------------------ */
+
+function renderStaffSession() {
+  if (staffSessionState) {
+    if (staffSignedIn) {
+      staffSessionState.textContent = 'Staff session active on this browser. Workshop controls and staff tools are unlocked.';
+      staffSessionState.className = 'field-hint is-active';
+    } else {
+      staffSessionState.textContent =
+        'Sign in once to unlock workshop controls and staff tools on this browser. No password is needed when the server leaves STAFF_PASSWORD unset.';
+      staffSessionState.className = 'field-hint';
+    }
+  }
+
+  if (staffSignInButton) {
+    staffSignInButton.textContent = staffSignedIn ? 'Signed in' : 'Sign in';
+    staffSignInButton.disabled = staffSignedIn || staffSigningIn;
+  }
+}
+
+function showStaffError(message) {
+  if (!staffSessionState) return;
+  staffSessionState.textContent = message;
+  staffSessionState.className = 'field-hint is-error';
+}
+
+async function signInStaff({ quiet = false } = {}) {
+  if (staffSigningIn || staffSignedIn) return staffSignedIn;
+
+  staffSigningIn = true;
+  if (staffSignInButton) {
+    staffSignInButton.disabled = true;
+    staffSignInButton.textContent = 'Signing in...';
+  }
+
+  const password = staffPassword ? staffPassword.value.trim() : '';
+  try {
+    const data = await api('/api/staff/signin', {
+      method: 'POST',
+      body: JSON.stringify({ password })
+    });
+    staffSignedIn = true;
+    staffSigningIn = false;
+    if (staffPassword) staffPassword.removeAttribute('aria-invalid');
+    renderStaffSession();
+    if (!quiet) showToast(data.message || 'Staff session active.', 'success');
+    await loadWorkshopStatus();
+    await loadManagedProjects();
+    return true;
+  } catch (error) {
+    staffSignedIn = false;
+    staffSigningIn = false;
+    renderStaffSession();
+    showStaffError(error.message || 'Staff sign-in failed.');
+    if (staffPassword) {
+      staffPassword.setAttribute('aria-invalid', 'true');
+      if (!quiet) staffPassword.focus();
+    }
+    if (!quiet) showToast(error.message || 'Staff sign-in failed.', 'error');
+    return false;
+  }
+}
+
+if (staffSignInButton) {
+  staffSignInButton.addEventListener('click', () => signInStaff());
+}
+
+if (staffPassword) {
+  staffPassword.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    signInStaff();
+  });
+
+  // Entering the staff password on /upload signs in and stores the staff cookie.
+  staffPassword.addEventListener('change', () => {
+    if (!staffSignedIn && !staffSigningIn && staffPassword.value.trim()) {
+      signInStaff({ quiet: true });
+    }
+  });
+
+  staffPassword.addEventListener('input', () => {
+    staffPassword.removeAttribute('aria-invalid');
+    if (staffSessionState && staffSessionState.classList.contains('is-error')) {
+      renderStaffSession();
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Workshop Access Control (staff-protected)                           */
+/* ------------------------------------------------------------------ */
+
+let passcodeDirty = false;
+let expireDirty = false;
+
+function setWorkshopMessage(message, kind = '') {
+  if (!workshopMessage) return;
+  workshopMessage.textContent = message || '';
+  workshopMessage.className = `manage-status${kind ? ` is-${kind}` : ''}`;
+}
+
+function formatRemaining(ms) {
+  if (ms === null || ms === undefined) return 'No auto-expire limit';
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  if (totalSeconds <= 0) return 'Timer finished — students locked out';
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (hours > 0 || minutes > 0) parts.push(`${minutes}m`);
+  parts.push(`${seconds}s`);
+  return `Auto-locks in ${parts.join(' ')}`;
+}
+
+function renderWorkshopTimer() {
+  if (!workshopTimer || !workshopState) return;
+  const expiresAt = workshopState.expiresAt;
+  if (expiresAt === null || expiresAt === undefined) {
+    workshopTimer.textContent = 'No auto-expire limit';
+    workshopTimer.className = 'workshop-timer';
+    return;
+  }
+
+  const remaining = Math.max(0, expiresAt - Date.now());
+  workshopTimer.textContent = formatRemaining(remaining);
+  workshopTimer.className = `workshop-timer${remaining > 0 && remaining <= 10 * 60 * 1000 ? ' is-warning' : ''}${remaining <= 0 ? ' is-expired' : ''}`;
+
+  if (remaining <= 0 && workshopState.open && !expirySyncing && !workshopBusy) {
+    expirySyncing = true;
+    loadWorkshopStatus({ silent: true }).finally(() => {
+      expirySyncing = false;
+    });
+  }
+}
+
+function syncExpireSelect() {
+  if (!workshopExpire || !workshopState) return;
+  if (workshopState.expiresAt === null || workshopState.expiresAt === undefined) {
+    workshopExpire.value = '0';
+    return;
+  }
+  const hours = Math.max(0, (workshopState.expiresAt - Date.now()) / 3600000);
+  if (hours <= 0) {
+    workshopExpire.value = '0';
+    return;
+  }
+  let best = '1';
+  let bestDiff = Infinity;
+  for (const option of ['1', '2', '4', '8']) {
+    const diff = Math.abs(Number(option) - hours);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = option;
+    }
+  }
+  workshopExpire.value = best;
+}
+
+function renderWorkshop() {
+  const workshop = workshopState;
+  if (!workshop) return;
+
+  const isOpen = Boolean(workshop.open);
+  if (workshopStatePill) {
+    workshopStatePill.textContent = isOpen
+      ? 'Open for students'
+      : workshop.expired
+        ? 'Expired — locked'
+        : 'Closed to students';
+    workshopStatePill.className = `workshop-pill ${isOpen ? 'is-open' : 'is-closed'}`;
+  }
+
+  if (workshopToggle) {
+    workshopToggle.disabled = workshopBusy;
+    workshopToggle.textContent = isOpen
+      ? 'Close workshop for students'
+      : 'Open workshop for students';
+    workshopToggle.className = `btn btn-sm ${isOpen ? 'btn-danger' : 'btn-primary'}`;
+  }
+
+  if (workshopToggleHint) {
+    workshopToggleHint.textContent = isOpen
+      ? 'Students can open the dashboard. Close it to lock every student browser.'
+      : workshop.expired
+        ? 'The timer expired, so students are locked out until you reopen the workshop.'
+        : 'Students see the Curioniz workshop-closed page until you reopen it.';
+  }
+
+  if (workshopPasscode && !passcodeDirty && document.activeElement !== workshopPasscode) {
+    workshopPasscode.value = workshop.passcode || '';
+  }
+  if (workshopPasscodeSave) workshopPasscodeSave.disabled = workshopBusy;
+  if (workshopExpire) workshopExpire.disabled = workshopBusy;
+  if (workshopExpireSave) workshopExpireSave.disabled = workshopBusy;
+  if (workshopLockAll) workshopLockAll.disabled = workshopBusy;
+
+  renderWorkshopTimer();
+}
+
+async function loadWorkshopStatus({ silent = false } = {}) {
+  if (workshopRefresh) workshopRefresh.disabled = true;
+  try {
+    const data = await api('/api/workshop/status');
+    staffSignedIn = true;
+    renderStaffSession();
+    if (workshopAuth) workshopAuth.hidden = true;
+    if (workshopBody) workshopBody.hidden = false;
+    workshopState = data.workshop;
+    if (!silent) {
+      passcodeDirty = false;
+      expireDirty = false;
+      syncExpireSelect();
+    }
+    renderWorkshop();
+    if (!silent) setWorkshopMessage('');
+    return data.workshop;
+  } catch (error) {
+    if (error.status === 401) {
+      staffSignedIn = false;
+      renderStaffSession();
+      workshopState = null;
+      if (workshopBody) workshopBody.hidden = true;
+      if (workshopAuth) workshopAuth.hidden = false;
+      if (!silent && !staffSessionState?.classList.contains('is-error')) {
+        setWorkshopMessage('Enter the staff password above and sign in to manage student access.', 'error');
+      }
+    } else if (!silent) {
+      setWorkshopMessage(`Could not load workshop status: ${error.message}`, 'error');
+    }
+    return null;
+  } finally {
+    if (workshopRefresh) workshopRefresh.disabled = false;
+  }
+}
+
+async function runWorkshopAction(request, busyButton) {
+  if (workshopBusy) return null;
+  workshopBusy = true;
+  if (busyButton) busyButton.disabled = true;
+  renderWorkshop();
+
+  try {
+    const data = await request();
+    if (data && data.workshop) {
+      workshopState = data.workshop;
+      if (!expireDirty) syncExpireSelect();
+      renderWorkshop();
+    }
+    return data;
+  } catch (error) {
+    if (error.status === 401) {
+      staffSignedIn = false;
+      renderStaffSession();
+      if (workshopBody) workshopBody.hidden = true;
+      if (workshopAuth) workshopAuth.hidden = false;
+      setWorkshopMessage('Staff sign-in required to change workshop access.', 'error');
+    } else {
+      setWorkshopMessage(error.message || 'The workshop setting could not be saved.', 'error');
+    }
+    return null;
+  } finally {
+    workshopBusy = false;
+    renderWorkshop();
+  }
+}
+
+if (workshopToggle) {
+  workshopToggle.addEventListener('click', async () => {
+    if (!workshopState || workshopBusy || !staffSignedIn) return;
+    setWorkshopMessage('');
+
+    const opening = !workshopState.open;
+    const expireHours = workshopExpire ? Number(workshopExpire.value) || 0 : 0;
+    const payload = opening ? { open: true, expireHours } : { open: false };
+
+    const data = await runWorkshopAction(
+      () => api('/api/workshop/settings', { method: 'POST', body: JSON.stringify(payload) }),
+      workshopToggle
+    );
+    if (data) {
+      if (opening) expireDirty = false;
+      const message = opening
+        ? expireHours > 0
+          ? `Workshop opened for students and will auto-lock after ${expireHours} hour${expireHours === 1 ? '' : 's'}.`
+          : 'Workshop opened for students with no auto-expire limit.'
+        : 'Workshop closed for students. Every student browser is locked out.';
+      setWorkshopMessage(message, 'success');
+      showToast(message, 'success');
+    }
+  });
+}
+
+if (workshopPasscodeForm) {
+  workshopPasscodeForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!staffSignedIn || workshopBusy) return;
+    setWorkshopMessage('');
+
+    const passcode = workshopPasscode ? workshopPasscode.value.trim() : '';
+    const data = await runWorkshopAction(
+      () => api('/api/workshop/settings', { method: 'POST', body: JSON.stringify({ passcode }) }),
+      workshopPasscodeSave
+    );
+    if (data) {
+      passcodeDirty = false;
+      if (workshopPasscode) workshopPasscode.value = data.workshop?.passcode || '';
+      const message = passcode
+        ? 'Temporary student passcode saved. Students without a session must enter it.'
+        : 'Student passcode cleared. The workshop is open access while it stays open.';
+      setWorkshopMessage(message, 'success');
+      showToast(message, 'success');
+    }
+  });
+}
+
+if (workshopExpireForm) {
+  workshopExpireForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!staffSignedIn || workshopBusy) return;
+    setWorkshopMessage('');
+
+    const expireHours = workshopExpire ? Number(workshopExpire.value) || 0 : 0;
+    const data = await runWorkshopAction(
+      () => api('/api/workshop/settings', { method: 'POST', body: JSON.stringify({ expireHours }) }),
+      workshopExpireSave
+    );
+    if (data) {
+      expireDirty = false;
+      syncExpireSelect();
+      const message = expireHours > 0
+        ? `Students will auto-lock after ${expireHours} hour${expireHours === 1 ? '' : 's'}.`
+        : 'Auto-expire limit removed. The workshop stays open until closed.';
+      setWorkshopMessage(message, 'success');
+      showToast(message, 'success');
+    }
+  });
+}
+
+if (workshopLockAll) {
+  workshopLockAll.addEventListener('click', async () => {
+    if (!staffSignedIn || workshopBusy) return;
+    setWorkshopMessage('');
+
+    const data = await runWorkshopAction(
+      () => api('/api/workshop/lock-all', { method: 'POST' }),
+      workshopLockAll
+    );
+    if (data) {
+      const message = 'All existing student sessions were locked out.';
+      setWorkshopMessage(message, 'success');
+      showToast(message, 'success');
+    }
+  });
+}
+
+if (workshopRefresh) {
+  workshopRefresh.addEventListener('click', async () => {
+    setWorkshopMessage('');
+    const state = await loadWorkshopStatus();
+    if (state) showToast('Workshop status refreshed.', 'info');
+  });
+}
+
+if (workshopAuthFocus) {
+  workshopAuthFocus.addEventListener('click', () => {
+    if (!staffPassword) return;
+    staffPassword.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    staffPassword.focus();
+  });
+}
+
+if (workshopPasscode) {
+  workshopPasscode.addEventListener('input', () => {
+    passcodeDirty = true;
+  });
+}
+
+if (workshopExpire) {
+  workshopExpire.addEventListener('change', () => {
+    expireDirty = true;
+  });
+}
+
+window.setInterval(renderWorkshopTimer, 1000);
+window.setInterval(() => {
+  if (document.hidden || workshopBusy || staffSigningIn) return;
+  loadWorkshopStatus({ silent: true });
+}, 15000);
+
+async function initPage() {
+  renderSelection();
+  renderStaffSession();
+  await loadWorkshopStatus();
+  await loadManagedProjects();
+}
+
+initPage();

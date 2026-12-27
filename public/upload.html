@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Staff upload for the Curioniz STEM project dashboard.">
+  <meta name="theme-color" content="#7c3aed">
   <title>Staff Upload &middot; Curioniz STEM Dashboard</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
@@ -18,6 +23,7 @@
       <nav class="site-nav" aria-label="Main navigation">
         <a class="nav-link" href="/">Projects</a>
         <span class="offline-chip">100% offline</span>
+        <button class="btn btn-secondary btn-sm install-btn" id="install-app" type="button" hidden>Install App</button>
         <a class="btn btn-primary btn-sm" href="/upload" aria-current="page">Staff Upload</a>
       </nav>
     </div>
@@ -60,14 +66,19 @@
 
         <div class="field staff-password-field">
           <label for="staff-password">Staff password</label>
-          <input
-            id="staff-password"
-            type="password"
-            name="staffPassword"
-            autocomplete="current-password"
-            placeholder="Required only when the server sets STAFF_PASSWORD"
-          >
-          <p class="field-hint">Uploads stay open when no staff password is configured on the server.</p>
+          <div class="staff-password-row">
+            <input
+              id="staff-password"
+              type="password"
+              name="staffPassword"
+              autocomplete="current-password"
+              placeholder="Enter staff password"
+            >
+            <button class="btn btn-secondary btn-sm" id="staff-signin" type="button">Sign in</button>
+          </div>
+          <p class="field-hint" id="staff-session-state" role="status" aria-live="polite">
+            Sign in once to unlock workshop controls and staff tools on this browser. No password is needed when the server leaves STAFF_PASSWORD unset.
+          </p>
         </div>
 
         <label class="dropzone" id="dropzone" for="folder-input">
@@ -161,6 +172,76 @@
         </div>
       </aside>
     </div>
+
+    <section class="card workshop-card" id="workshop-card" aria-labelledby="workshop-title">
+      <div class="manage-head">
+        <div>
+          <p class="eyebrow">Staff-protected classroom control</p>
+          <h2 id="workshop-title">Workshop Access Control</h2>
+          <p>
+            Open or close the dashboard for students, set an optional temporary
+            passcode, and choose when the session should lock automatically.
+          </p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="workshop-refresh" type="button">Refresh status</button>
+      </div>
+
+      <div class="workshop-auth" id="workshop-auth" hidden>
+        <strong>Staff sign-in required</strong>
+        <p>
+          Enter the staff password in the upload card above and choose
+          <strong>Sign in</strong> to manage student access.
+        </p>
+        <button class="btn btn-secondary btn-sm" id="workshop-auth-focus" type="button">Go to staff sign-in</button>
+      </div>
+
+      <div class="workshop-body" id="workshop-body" hidden>
+        <div class="workshop-status-row" role="status" aria-live="polite">
+          <span class="workshop-pill" id="workshop-state-pill">Loading...</span>
+          <span class="workshop-timer" id="workshop-timer">Checking schedule...</span>
+        </div>
+
+        <div class="workshop-grid">
+          <div class="workshop-field">
+            <span class="workshop-label">Student access</span>
+            <button class="btn btn-primary btn-sm" id="workshop-toggle" type="button" disabled>Close workshop for students</button>
+            <p class="field-hint" id="workshop-toggle-hint">Students see the projects while the workshop is open.</p>
+          </div>
+
+          <form class="workshop-field" id="workshop-passcode-form" autocomplete="off">
+            <label for="workshop-passcode">Temporary student passcode (optional)</label>
+            <div class="workshop-input-row">
+              <input id="workshop-passcode" type="text" maxlength="64" placeholder="Leave blank for open access" autocomplete="off">
+              <button class="btn btn-secondary btn-sm" id="workshop-passcode-save" type="submit" disabled>Save passcode</button>
+            </div>
+            <p class="field-hint">When set, students enter this passcode once on each browser.</p>
+          </form>
+
+          <form class="workshop-field" id="workshop-expire-form" autocomplete="off">
+            <label for="workshop-expire">Auto-expire students</label>
+            <div class="workshop-input-row">
+              <select id="workshop-expire">
+                <option value="0">No limit</option>
+                <option value="1">1 hour</option>
+                <option value="2">2 hours</option>
+                <option value="4">4 hours</option>
+                <option value="8">8 hours</option>
+              </select>
+              <button class="btn btn-secondary btn-sm" id="workshop-expire-save" type="submit" disabled>Apply limit</button>
+            </div>
+            <p class="field-hint">Students are locked out as soon as the timer reaches zero.</p>
+          </form>
+        </div>
+
+        <div class="workshop-actions">
+          <button class="btn btn-danger btn-sm" id="workshop-lock-all" type="button" disabled>Lock All Students Now</button>
+          <span class="field-hint">Rotates the workshop session so every student browser must unlock again.</span>
+        </div>
+      </div>
+
+      <div class="manage-status" id="workshop-message" role="status" aria-live="polite"></div>
+    </section>
+
     <section class="card manage-card" id="manage-projects" aria-labelledby="manage-title">
       <div class="manage-head">
         <div>
@@ -168,7 +249,7 @@
           <h2 id="manage-title">Manage Existing Projects</h2>
           <p>
             Remove a project from the student list and delete its uploaded folder.
-            The staff password above is sent with deletes when the server requires one.
+            Uploads and deletes use the signed staff session from above when the server requires a password.
           </p>
         </div>
         <button class="btn btn-secondary btn-sm" id="manage-refresh" type="button">Refresh list</button>
@@ -185,6 +266,7 @@
     </div>
   </footer>
 
+  <script type="module" src="/js/pwa.js"></script>
   <script type="module" src="/js/upload.js"></script>
 </body>
 </html>

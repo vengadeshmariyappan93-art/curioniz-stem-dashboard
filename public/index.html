@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Curioniz STEM project dashboard: offline project library, wiring diagrams, and an Arduino Uno Mini-IDE.">
+  <meta name="theme-color" content="#7c3aed">
   <title>Projects &middot; Curioniz STEM Dashboard</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
@@ -18,6 +23,7 @@
       <nav class="site-nav" aria-label="Main navigation">
         <a class="nav-link active" href="/">Projects</a>
         <span class="offline-chip">100% offline</span>
+        <button class="btn btn-secondary btn-sm install-btn" id="install-app" type="button" hidden>Install App</button>
         <a class="btn btn-primary btn-sm" href="/upload">Staff Upload</a>
       </nav>
     </div>
@@ -68,6 +74,7 @@
     </div>
   </footer>
 
+  <script type="module" src="/js/pwa.js"></script>
   <script type="module" src="/js/dashboard.js"></script>
 </body>
 </html>

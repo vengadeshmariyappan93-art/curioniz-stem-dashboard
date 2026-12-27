@@ -112,6 +112,44 @@ async function request(pathname, options = {}) {
   return { response, text, json };
 }
 
+function getSetCookies(response) {
+  if (typeof response.headers.getSetCookie === 'function') {
+    return response.headers.getSetCookie();
+  }
+  const raw = response.headers.get('set-cookie');
+  if (!raw) return [];
+  return raw
+    .split(/,(?=\s*[A-Za-z0-9_-]+=)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** Find a Set-Cookie entry, returning its Cookie-header pair and attributes. */
+function findCookie(response, name) {
+  for (const setCookie of getSetCookies(response)) {
+    const [pair, ...attributes] = setCookie.split(';').map((part) => part.trim());
+    if (!pair.startsWith(`${name}=`)) continue;
+    return {
+      header: setCookie,
+      pair,
+      value: pair.slice(name.length + 1),
+      attributes
+    };
+  }
+  return null;
+}
+
+function pngDimensions(buffer) {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (!buffer.subarray(0, 8).equals(signature)) {
+    throw new Error('File does not start with a PNG signature.');
+  }
+  return {
+    width: buffer.readUInt32BE(16),
+    height: buffer.readUInt32BE(20)
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Fixtures                                                            */
 /* ------------------------------------------------------------------ */
@@ -222,6 +260,70 @@ await check('GET /api/health reports ok', async () => {
   const { response, json } = await request('/api/health');
   assert.equal(response.status, 200);
   assert.equal(json.ok, true);
+});
+
+section('Desktop PWA assets');
+
+await check('GET /manifest.json describes an installable Curioniz app', async () => {
+  const { response, json } = await request('/manifest.json');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /application\/json/);
+  assert.equal(json.name, 'Curioniz STEM Dashboard');
+  assert.equal(json.short_name, 'Curioniz');
+  assert.equal(json.display, 'standalone');
+  assert.equal(json.start_url, '/');
+  assert.equal(json.theme_color, '#7c3aed');
+  assert.equal(json.background_color, '#ffffff');
+
+  assert.ok(Array.isArray(json.icons));
+  const icons192 = json.icons.filter((icon) => icon.sizes === '192x192');
+  const icons512 = json.icons.filter((icon) => icon.sizes === '512x512');
+  assert.ok(icons192.length >= 1, 'manifest needs a 192x192 icon');
+  assert.ok(icons512.length >= 1, 'manifest needs a 512x512 icon');
+  assert.ok(icons192.some((icon) => icon.src === '/icons/icon-192.png' && icon.type === 'image/png'));
+  assert.ok(icons512.some((icon) => icon.src === '/icons/icon-512.png' && icon.type === 'image/png'));
+  assert.ok(json.icons.some((icon) => String(icon.purpose || '').includes('any')));
+  assert.ok(json.icons.some((icon) => String(icon.purpose || '').includes('maskable')));
+});
+
+await check('PWA icons are square 192x192 and 512x512 PNGs', async () => {
+  for (const [pathname, size] of [
+    ['/icons/icon-192.png', 192],
+    ['/icons/icon-512.png', 512]
+  ]) {
+    const response = await fetch(`${base}${pathname}`);
+    assert.equal(response.status, 200, `${pathname} should return 200`);
+    assert.match(response.headers.get('content-type') || '', /image\/png/);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const dims = pngDimensions(bytes);
+    assert.equal(dims.width, size, `${pathname} width`);
+    assert.equal(dims.height, size, `${pathname} height`);
+  }
+});
+
+await check('GET /sw.js is a safe network-first service worker for pages and APIs', async () => {
+  const { response, text } = await request('/sw.js');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /javascript/);
+  assert.match(text, /addEventListener\('fetch'/);
+  assert.match(text, /request\.mode === 'navigate'/);
+  assert.match(text, /pathname\.startsWith\('\/api\/'\)/);
+  assert.match(text, /\.html/);
+  assert.doesNotMatch(text, /CORE_ASSETS\s*=\s*\[[^\]]*\.html/s);
+  assert.doesNotMatch(text, /CORE_ASSETS\s*=\s*\[[^\]]*\/api\//s);
+});
+
+await check('Dashboard, upload, and project pages link the manifest, theme color, icons, and install button', async () => {
+  for (const pathname of ['/', '/upload', '/project.html']) {
+    const { response, text } = await request(pathname);
+    assert.equal(response.status, 200, `${pathname} should return 200`);
+    assert.match(text, /<link rel="manifest" href="\/manifest\.json">/, `${pathname} manifest`);
+    assert.match(text, /<meta name="theme-color" content="#7c3aed">/, `${pathname} theme-color`);
+    assert.match(text, /href="\/icons\/icon-192\.png"/, `${pathname} 192 icon`);
+    assert.match(text, /href="\/icons\/icon-512\.png"/, `${pathname} 512 icon`);
+    assert.match(text, /id="install-app"[^>]*hidden/, `${pathname} install button`);
+    assert.match(text, /src="\/js\/pwa\.js"/, `${pathname} PWA script`);
+  }
 });
 
 section('Arduino library detection');
@@ -788,6 +890,422 @@ await check('STAFF_PASSWORD requires a matching x-staff-password header', async 
       .then(() => true)
       .catch(() => false);
     assert.equal(folderExists, false);
+
+    /* ---------------------------------------------------------------- */
+    /* Workshop Access Lock                                             */
+    /* ---------------------------------------------------------------- */
+
+    section('Workshop Access Lock');
+
+    const workshopFile = path.join(passwordRoot, 'data', 'workshop.json');
+    const readWorkshopFile = async () => JSON.parse(await fsp.readFile(workshopFile, 'utf8'));
+    const wsFetch = (pathname, options = {}) => fetch(`${passwordBase}${pathname}`, options);
+    const wsPost = (pathname, payload, cookiePair = '') =>
+      wsFetch(pathname, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(cookiePair ? { Cookie: cookiePair } : {})
+        },
+        body: JSON.stringify(payload)
+      });
+
+    let defaultWorkshop = null;
+    let staffPair = '';
+    let studentPair = '';
+    let closedSessionId = '';
+    let unlockedPair = '';
+    let afterLockPair = '';
+
+    await check('Workshop lock defaults to open and persists data/workshop.json', async () => {
+      defaultWorkshop = await readWorkshopFile();
+      assert.equal(defaultWorkshop.open, true);
+      assert.equal(defaultWorkshop.expiresAt, null);
+      assert.equal(defaultWorkshop.passcode, '');
+      assert.match(defaultWorkshop.sessionId, /^[a-f0-9]{16,}$/);
+
+      const openPage = await wsFetch('/');
+      assert.equal(openPage.status, 200);
+      const html = await openPage.text();
+      assert.match(html, /Projects your students can build/);
+
+      const student = findCookie(openPage, 'curioniz_student');
+      assert.ok(student, 'open workshop should issue a student cookie');
+      assert.ok(student.attributes.includes('HttpOnly'));
+      assert.ok(student.attributes.includes('SameSite=Lax'));
+      studentPair = student.pair;
+
+      const list = await wsFetch('/api/projects', { headers: { Cookie: studentPair } });
+      assert.equal(list.status, 200);
+      await list.text();
+    });
+
+    await check('Staff sign-in issues an HttpOnly SameSite=Lax staff cookie and rejects wrong passwords', async () => {
+      const wrongRes = await wsPost('/api/staff/signin', { password: 'wrong-password' });
+      assert.equal(wrongRes.status, 401);
+      assert.equal(findCookie(wrongRes, 'curioniz_staff'), null);
+      await wrongRes.text();
+
+      const okRes = await wsPost('/api/staff/signin', { password: 'classroom-secret' });
+      assert.equal(okRes.status, 200);
+      const okJson = await okRes.json();
+      assert.equal(okJson.ok, true);
+      assert.equal(okJson.staff, true);
+      const staff = findCookie(okRes, 'curioniz_staff');
+      assert.ok(staff, 'staff sign-in should set a staff cookie');
+      assert.ok(staff.attributes.includes('HttpOnly'));
+      assert.ok(staff.attributes.includes('SameSite=Lax'));
+      assert.ok(staff.attributes.includes('Path=/'));
+      staffPair = staff.pair;
+
+      const noAuth = await wsFetch('/api/workshop/status');
+      assert.equal(noAuth.status, 401);
+      await noAuth.text();
+
+      const studentAuth = await wsFetch('/api/workshop/status', { headers: { Cookie: studentPair } });
+      assert.equal(studentAuth.status, 401);
+      await studentAuth.text();
+
+      const status = await wsFetch('/api/workshop/status', { headers: { Cookie: staffPair } });
+      assert.equal(status.status, 200);
+      const statusJson = await status.json();
+      assert.equal(statusJson.ok, true);
+      assert.equal(statusJson.workshop.open, true);
+      assert.equal(statusJson.workshop.sessionId, defaultWorkshop.sessionId);
+      assert.equal(statusJson.workshop.staffPasswordRequired, true);
+
+      // A signed-in staff cookie alone protects uploads and deletes.
+      const files = baseFiles();
+      const form = new FormData();
+      form.append('relativePaths', JSON.stringify(files.map((file) => file.path)));
+      for (const file of files) {
+        form.append('files', textBlob(file.content), file.name ?? path.basename(file.path));
+      }
+      const cookieUpload = await wsFetch('/api/projects/upload', {
+        method: 'POST',
+        headers: { Cookie: staffPair },
+        body: form
+      });
+      assert.equal(cookieUpload.status, 201);
+      const cookieUploadJson = await cookieUpload.json();
+      assert.ok(cookieUploadJson.project && cookieUploadJson.project.id);
+      const cookieDelete = await wsFetch(
+        `/api/projects/${encodeURIComponent(cookieUploadJson.project.id)}`,
+        { method: 'DELETE', headers: { Cookie: staffPair } }
+      );
+      assert.equal(cookieDelete.status, 200);
+      await cookieDelete.text();
+    });
+
+    await check('Closing the workshop shows the lock page and returns 403 JSON on protected APIs', async () => {
+      const closeRes = await wsPost('/api/workshop/settings', { open: false }, staffPair);
+      assert.equal(closeRes.status, 200);
+      const closeJson = await closeRes.json();
+      assert.equal(closeJson.ok, true);
+      assert.equal(closeJson.workshop.open, false);
+      assert.notEqual(closeJson.workshop.sessionId, defaultWorkshop.sessionId);
+      closedSessionId = closeJson.workshop.sessionId;
+
+      const onDisk = await readWorkshopFile();
+      assert.equal(onDisk.open, false);
+      assert.equal(onDisk.sessionId, closedSessionId);
+
+      const closedPage = await wsFetch('/');
+      assert.equal(closedPage.status, 200);
+      assert.match(closedPage.headers.get('content-type') || '', /text\/html/);
+      const closedHtml = await closedPage.text();
+      assert.match(closedHtml, /Workshop session closed/);
+      assert.match(closedHtml, /see you at the next Curioniz lab!/);
+      assert.match(closedHtml, /Staff sign in/);
+      assert.match(closedHtml, /id="workshop-lock"/);
+      assert.match(closedHtml, /rel="manifest" href="\/manifest\.json"/);
+      assert.doesNotMatch(closedHtml, /js\/dashboard\.js/);
+
+      const closedProject = await wsFetch('/project.html?id=temperature-humidity-logger');
+      assert.equal(closedProject.status, 200);
+      assert.match(await closedProject.text(), /Workshop session closed/);
+
+      for (const pathname of ['/api/projects', '/api/projects/temperature-humidity-logger']) {
+        const blocked = await wsFetch(pathname, { headers: { Cookie: studentPair } });
+        assert.equal(blocked.status, 403, `${pathname} should be locked`);
+        const payload = await blocked.json();
+        assert.equal(payload.ok, false);
+        assert.equal(payload.code, 'WORKSHOP_CLOSED');
+      }
+
+      const blockedUpload = await wsFetch('/api/projects', { method: 'POST' });
+      assert.equal(blockedUpload.status, 403);
+      assert.equal((await blockedUpload.json()).code, 'WORKSHOP_CLOSED');
+
+      const blockedCompile = await wsPost('/api/compile', { code: blinkCode() });
+      assert.equal(blockedCompile.status, 403);
+      assert.equal((await blockedCompile.json()).code, 'WORKSHOP_CLOSED');
+
+      const blockedFile = await wsFetch('/api/projects/temperature-humidity-logger/files/wiring.csv');
+      assert.equal(blockedFile.status, 403);
+      await blockedFile.text();
+
+      for (const pathname of [
+        '/api/health',
+        '/manifest.json',
+        '/sw.js',
+        '/icons/icon-192.png',
+        '/icons/icon-512.png',
+        '/logo-curioniz.jpeg',
+        '/css/styles.css',
+        '/upload'
+      ]) {
+        const res = await wsFetch(pathname);
+        assert.equal(res.status, 200, `${pathname} should stay reachable while locked`);
+        await res.text();
+      }
+      const uploadPage = await (await wsFetch('/upload')).text();
+      assert.match(uploadPage, /Workshop Access Control/);
+
+      // Staff always bypass the closed lock.
+      const staffHome = await wsFetch('/', { headers: { Cookie: staffPair } });
+      assert.equal(staffHome.status, 200);
+      const staffHomeHtml = await staffHome.text();
+      assert.match(staffHomeHtml, /Projects your students can build/);
+      assert.doesNotMatch(staffHomeHtml, /Workshop session closed/);
+
+      const staffList = await wsFetch('/api/projects', { headers: { Cookie: staffPair } });
+      assert.equal(staffList.status, 200);
+      assert.equal((await staffList.json()).ok, true);
+
+      const staffProject = await wsFetch('/project.html', { headers: { Cookie: staffPair } });
+      assert.equal(staffProject.status, 200);
+      assert.match(await staffProject.text(), /Arduino Uno Mini-IDE/);
+
+      const headerBypass = await wsFetch('/api/projects', {
+        headers: { 'x-staff-password': 'classroom-secret' }
+      });
+      assert.equal(headerBypass.status, 200);
+      assert.equal((await headerBypass.json()).ok, true);
+    });
+
+    await check('Reopening the workshop unlocks students with a fresh session-bound cookie', async () => {
+      const openRes = await wsPost('/api/workshop/settings', { open: true, expireHours: 0 }, staffPair);
+      assert.equal(openRes.status, 200);
+      const openJson = await openRes.json();
+      assert.equal(openJson.workshop.open, true);
+      assert.equal(openJson.workshop.expired, false);
+      assert.equal(openJson.workshop.expiresAt, null);
+      assert.notEqual(openJson.workshop.sessionId, closedSessionId);
+
+      const fresh = await wsFetch('/');
+      assert.equal(fresh.status, 200);
+      const html = await fresh.text();
+      assert.match(html, /Projects your students can build/);
+      const cookie = findCookie(fresh, 'curioniz_student');
+      assert.ok(cookie, 'reopened workshop should issue a fresh student cookie');
+      assert.ok(cookie.attributes.includes('HttpOnly'));
+      assert.ok(cookie.attributes.includes('SameSite=Lax'));
+      studentPair = cookie.pair;
+
+      const list = await wsFetch('/api/projects', { headers: { Cookie: studentPair } });
+      assert.equal(list.status, 200);
+      await list.text();
+    });
+
+    await check('Temporary passcode locks new students until they unlock', async () => {
+      const saveRes = await wsPost('/api/workshop/settings', { passcode: 'LAB101' }, staffPair);
+      assert.equal(saveRes.status, 200);
+      const saveJson = await saveRes.json();
+      assert.equal(saveJson.workshop.passcodeSet, true);
+      assert.equal(saveJson.workshop.passcode, 'LAB101');
+
+      // A student already bound to the current session stays signed in.
+      const existing = await wsFetch('/api/projects', { headers: { Cookie: studentPair } });
+      assert.equal(existing.status, 200);
+      await existing.text();
+
+      const lockedPage = await wsFetch('/');
+      assert.equal(lockedPage.status, 200);
+      const lockedHtml = await lockedPage.text();
+      assert.match(lockedHtml, /Workshop passcode required/);
+      assert.match(lockedHtml, /id="lock-passcode-form"/);
+      assert.doesNotMatch(lockedHtml, /js\/dashboard\.js/);
+
+      const lockedApi = await wsFetch('/api/projects');
+      assert.equal(lockedApi.status, 403);
+      assert.equal((await lockedApi.json()).code, 'WORKSHOP_PASSCODE_REQUIRED');
+
+      const lockedProject = await wsFetch('/project.html');
+      assert.equal(lockedProject.status, 200);
+      assert.match(await lockedProject.text(), /Workshop passcode required/);
+
+      const wrongUnlock = await wsPost('/api/workshop/unlock', { passcode: 'NOPE' });
+      assert.equal(wrongUnlock.status, 401);
+      assert.equal(findCookie(wrongUnlock, 'curioniz_student'), null);
+      await wrongUnlock.text();
+
+      const unlock = await wsPost('/api/workshop/unlock', { passcode: 'LAB101' });
+      assert.equal(unlock.status, 200);
+      const unlockJson = await unlock.json();
+      assert.equal(unlockJson.ok, true);
+      assert.equal(unlockJson.workshop.open, true);
+      const cookie = findCookie(unlock, 'curioniz_student');
+      assert.ok(cookie, 'passcode unlock should issue a student cookie');
+      assert.ok(cookie.attributes.includes('HttpOnly'));
+      assert.ok(cookie.attributes.includes('SameSite=Lax'));
+      unlockedPair = cookie.pair;
+
+      const list = await wsFetch('/api/projects', { headers: { Cookie: unlockedPair } });
+      assert.equal(list.status, 200);
+      await list.text();
+
+      const home = await wsFetch('/', { headers: { Cookie: unlockedPair } });
+      assert.equal(home.status, 200);
+      assert.match(await home.text(), /Projects your students can build/);
+
+      // Student cookies cannot control the workshop.
+      const studentSettings = await wsPost('/api/workshop/settings', { open: false }, unlockedPair);
+      assert.equal(studentSettings.status, 401);
+      await studentSettings.text();
+      const studentLockAll = await wsPost('/api/workshop/lock-all', {}, unlockedPair);
+      assert.equal(studentLockAll.status, 401);
+      await studentLockAll.text();
+    });
+
+    await check('Lock All rotates sessionId and invalidates existing student cookies', async () => {
+      const before = await readWorkshopFile();
+      const lockRes = await wsPost('/api/workshop/lock-all', {}, staffPair);
+      assert.equal(lockRes.status, 200);
+      const lockJson = await lockRes.json();
+      assert.equal(lockJson.ok, true);
+      assert.notEqual(lockJson.workshop.sessionId, before.sessionId);
+      const after = await readWorkshopFile();
+      assert.equal(after.sessionId, lockJson.workshop.sessionId);
+
+      for (const pair of [studentPair, unlockedPair]) {
+        const blocked = await wsFetch('/api/projects', { headers: { Cookie: pair } });
+        assert.equal(blocked.status, 403);
+        assert.equal((await blocked.json()).code, 'WORKSHOP_PASSCODE_REQUIRED');
+
+        const page = await wsFetch('/', { headers: { Cookie: pair } });
+        assert.equal(page.status, 200);
+        assert.match(await page.text(), /Workshop passcode required/);
+      }
+
+      const unlock = await wsPost('/api/workshop/unlock', { passcode: 'LAB101' });
+      assert.equal(unlock.status, 200);
+      const cookie = findCookie(unlock, 'curioniz_student');
+      assert.ok(cookie);
+      afterLockPair = cookie.pair;
+
+      const list = await wsFetch('/api/projects', { headers: { Cookie: afterLockPair } });
+      assert.equal(list.status, 200);
+      await list.text();
+    });
+
+    await check('Closing the workshop immediately invalidates valid student cookies', async () => {
+      const closeRes = await wsPost('/api/workshop/settings', { open: false }, staffPair);
+      assert.equal(closeRes.status, 200);
+      const closeJson = await closeRes.json();
+      assert.equal(closeJson.workshop.open, false);
+
+      const blocked = await wsFetch('/api/projects', { headers: { Cookie: afterLockPair } });
+      assert.equal(blocked.status, 403);
+      assert.equal((await blocked.json()).code, 'WORKSHOP_CLOSED');
+
+      const page = await wsFetch('/', { headers: { Cookie: afterLockPair } });
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert.match(html, /Workshop session closed/);
+      assert.match(html, /see you at the next Curioniz lab!/);
+      assert.match(html, /id="lock-passcode-form"/);
+    });
+
+    await check('Student passcode can reopen a closed workshop from the lock page', async () => {
+      const page = await wsFetch('/');
+      const html = await page.text();
+      assert.match(html, /Workshop session closed/);
+      assert.match(html, /id="lock-passcode-form"/);
+      assert.match(html, /Staff sign in/);
+
+      const unlock = await wsPost('/api/workshop/unlock', { passcode: 'LAB101' });
+      assert.equal(unlock.status, 200);
+      const unlockJson = await unlock.json();
+      assert.equal(unlockJson.ok, true);
+      assert.equal(unlockJson.workshop.open, true);
+      const cookie = findCookie(unlock, 'curioniz_student');
+      assert.ok(cookie);
+      assert.ok(cookie.attributes.includes('HttpOnly'));
+
+      const home = await wsFetch('/', { headers: { Cookie: cookie.pair } });
+      assert.equal(home.status, 200);
+      assert.match(await home.text(), /Projects your students can build/);
+    });
+
+    await check('Auto-expire timer locks students out while staff keep bypassing', async () => {
+      const clearRes = await wsPost('/api/workshop/settings', { passcode: '' }, staffPair);
+      assert.equal(clearRes.status, 200);
+      await clearRes.text();
+
+      // About 1.4 seconds, so the real timer can expire inside the test.
+      const timerRes = await wsPost('/api/workshop/settings', { open: true, expireHours: 0.0004 }, staffPair);
+      assert.equal(timerRes.status, 200);
+      const timerJson = await timerRes.json();
+      assert.equal(timerJson.workshop.open, true);
+      assert.equal(timerJson.workshop.expired, false);
+      assert.equal(typeof timerJson.workshop.expiresAt, 'number');
+      assert.ok(timerJson.workshop.remainingMs > 0);
+
+      const studentHome = await wsFetch('/');
+      assert.equal(studentHome.status, 200);
+      const studentHtml = await studentHome.text();
+      assert.match(studentHtml, /Projects your students can build/);
+      const studentCookie = findCookie(studentHome, 'curioniz_student');
+      assert.ok(studentCookie, 'open timed workshop should issue a student cookie');
+      const timedPair = studentCookie.pair;
+
+      const beforeExpiry = await wsFetch('/api/projects', { headers: { Cookie: timedPair } });
+      assert.equal(beforeExpiry.status, 200);
+      await beforeExpiry.text();
+
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+
+      const expiredApi = await wsFetch('/api/projects', { headers: { Cookie: timedPair } });
+      assert.equal(expiredApi.status, 403);
+      assert.equal((await expiredApi.json()).code, 'WORKSHOP_EXPIRED');
+
+      const expiredPage = await wsFetch('/', { headers: { Cookie: timedPair } });
+      assert.equal(expiredPage.status, 200);
+      const expiredHtml = await expiredPage.text();
+      assert.match(expiredHtml, /Workshop session closed/);
+      assert.match(expiredHtml, /auto-expire timer has finished/);
+
+      const expiredCompile = await wsPost('/api/compile', { code: blinkCode() });
+      assert.equal(expiredCompile.status, 403);
+      assert.equal((await expiredCompile.json()).code, 'WORKSHOP_EXPIRED');
+
+      // Staff cookie always bypasses the expired timer.
+      const staffHome = await wsFetch('/', { headers: { Cookie: staffPair } });
+      assert.equal(staffHome.status, 200);
+      assert.match(await staffHome.text(), /Projects your students can build/);
+      const staffList = await wsFetch('/api/projects', { headers: { Cookie: staffPair } });
+      assert.equal(staffList.status, 200);
+      await staffList.text();
+      const staffStatus = await wsFetch('/api/workshop/status', { headers: { Cookie: staffPair } });
+      assert.equal(staffStatus.status, 200);
+      const staffJson = await staffStatus.json();
+      assert.equal(staffJson.workshop.open, false);
+      assert.equal(staffJson.workshop.expired, true);
+      assert.equal(staffJson.workshop.remainingMs, 0);
+
+      // Reopening rotates sessionId and restores student access.
+      const reopen = await wsPost('/api/workshop/settings', { open: true, expireHours: 0 }, staffPair);
+      assert.equal(reopen.status, 200);
+      const reopenJson = await reopen.json();
+      assert.equal(reopenJson.workshop.open, true);
+      assert.equal(reopenJson.workshop.expired, false);
+      assert.notEqual(reopenJson.workshop.sessionId, timerJson.workshop.sessionId);
+
+      const fresh = await wsFetch('/');
+      assert.equal(fresh.status, 200);
+      assert.match(await fresh.text(), /Projects your students can build/);
+    });
   } finally {
     passwordServer.kill();
     await new Promise((resolve) => {
