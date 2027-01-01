@@ -326,6 +326,111 @@ await check('Dashboard, upload, and project pages link the manifest, theme color
   }
 });
 
+section('Car Control (Web Bluetooth)');
+
+await check('GET /control serves the offline Car Control panel with PWA tags and no external CDNs', async () => {
+  for (const pathname of ['/control', '/control/']) {
+    const { response, text } = await request(pathname);
+    assert.equal(response.status, 200, `${pathname} should return 200`);
+    assert.match(response.headers.get('content-type') || '', /text\/html/);
+    assert.match(text, /id="ble-control-page"/);
+    assert.match(text, /id="ble-connect"[^>]*>Connect Car</);
+    assert.match(text, /id="ble-status-pill"[^>]*>Disconnected</);
+    assert.match(text, /id="ble-unsupported"[^>]*hidden/);
+    assert.match(text, /id="ble-dpad"/);
+    assert.match(text, /id="ble-stop"/);
+    assert.match(text, /id="ble-log"/);
+    assert.match(text, /id="ble-led-toggle"/);
+    assert.match(text, /id="ble-horn"/);
+    assert.match(text, /src="\/js\/ble-control\.js"/);
+    assert.match(text, /href="\/css\/ble-control\.css"/);
+    assert.match(text, /<link rel="manifest" href="\/manifest\.json">/);
+    assert.match(text, /<meta name="theme-color" content="#7c3aed">/);
+    assert.match(text, /id="install-app"[^>]*hidden/);
+    assert.match(text, /src="\/js\/pwa\.js"/);
+    assert.doesNotMatch(text, /(?:src|href)=["']https?:\/\//i);
+  }
+});
+
+await check('Car Control UI includes the D-Pad, stop, speed, LED/horn controls and NUS UUIDs', async () => {
+  const { text } = await request('/control');
+  for (const command of ['F', 'B', 'L', 'R', 'S']) {
+    assert.match(text, new RegExp(`data-command="${command}"`), `missing ${command} control`);
+  }
+  for (const command of ['V1', 'V2', 'V3']) {
+    assert.match(text, new RegExp(`data-command="${command}"`), `missing ${command} control`);
+  }
+  assert.match(text, /Slow/);
+  assert.match(text, /Medium/);
+  assert.match(text, /Fast/);
+  assert.match(text, /6e400001-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /6e400002-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /6e400003-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /H1/);
+  assert.match(text, /H0/);
+  assert.match(text, /Horn/);
+  assert.match(text, /Web Bluetooth is not available in this browser/);
+});
+
+await check('Car Control page is linked from the header navigation on every page', async () => {
+  for (const pathname of ['/', '/project.html', '/upload', '/control']) {
+    const { response, text } = await request(pathname);
+    assert.equal(response.status, 200, `${pathname} should return 200`);
+    assert.match(text, /class="nav-link[^"]*" href="\/control"[^>]*>Car Control<\/a>/, `${pathname} nav link`);
+  }
+});
+
+await check('ble-control.js uses Web Bluetooth, NUS characteristics, safety release and has no external URLs', async () => {
+  const { response, text } = await request('/js/ble-control.js');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /javascript/);
+  assert.match(text, /6e400001-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /6e400002-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /6e400003-b5a3-f393-e0a9-e50e24dcca9e/);
+  assert.match(text, /navigator\.bluetooth/);
+  assert.match(text, /requestDevice/);
+  assert.match(text, /getPrimaryService/);
+  assert.match(text, /getCharacteristic/);
+  assert.match(text, /startNotifications/);
+  assert.match(text, /characteristicvaluechanged/);
+  assert.match(text, /pointerdown/);
+  assert.match(text, /pointerup/);
+  assert.match(text, /pointercancel/);
+  assert.match(text, /lostpointercapture/);
+  assert.match(text, /D-Pad release safety/);
+  assert.match(text, /'S'/);
+  assert.match(text, /V1/);
+  assert.match(text, /V2/);
+  assert.match(text, /V3/);
+  assert.match(text, /H1/);
+  assert.match(text, /H0/);
+  assert.match(text, /K/);
+  assert.doesNotMatch(text, /https?:\/\//i);
+});
+
+await check('Car Control stylesheet serves Curioniz purple/amber styling and service worker caches the control shell', async () => {
+  const css = await request('/css/ble-control.css');
+  assert.equal(css.response.status, 200);
+  assert.match(css.response.headers.get('content-type') || '', /text\/css/);
+  assert.match(css.text, /\.ble-status-pill/);
+  assert.match(css.text, /\.ble-dpad/);
+  assert.match(css.text, /\.ble-stop-btn/);
+  assert.match(css.text, /\.ble-log/);
+  assert.match(css.text, /var\(--purple\)/);
+  assert.match(css.text, /var\(--amber\)/);
+
+  const sw = await request('/sw.js');
+  assert.equal(sw.response.status, 200);
+  const core = sw.text.match(/CORE_ASSETS\s*=\s*\[([\s\S]*?)\]/);
+  assert.ok(core, 'service worker should define CORE_ASSETS');
+  assert.match(core[1], /'\/control'/);
+  assert.match(core[1], /'\/js\/ble-control\.js'/);
+  assert.match(core[1], /'\/css\/ble-control\.css'/);
+  assert.match(core[1], /'\/css\/styles\.css'/);
+  assert.match(sw.text, /isControlPage/);
+  assert.match(sw.text, /cache\.match\('\/control'\)/);
+});
+
 section('Arduino library detection');
 
 await check('Libraries folder follows ARDUINO_DIRECTORIES_USER with a /root/Arduino default', async () => {

@@ -5,6 +5,7 @@ from each project's `wiring.csv`, and editing/compiling/flashing Arduino Uno ske
 built-in Mini-IDE with a Serial Monitor, a live Serial Plotter, and an offline Doubts & Hints
 box. Students can install it as a desktop PWA, and staff can open/close the workshop, set a
 temporary student passcode, add an auto-expire timer, or lock every student browser at once.
+Students can also drive an ESP32 BLE car from the browser on `/control` using Web Bluetooth.
 
 There are **no AI models, external chat services, API keys, or npm dependencies**. The server
 uses only Node.js built-ins (multipart, YAML, and CSV parsing are implemented locally), and
@@ -15,6 +16,8 @@ Doubts & Hints answers with keyword matching against the project files and built
 - Node.js 18 or newer (tested on Node 24).
 - Chrome or Edge on `http://localhost` if you want to use Web Serial (compile, copy, and the
   serial monitor UI still load in other browsers, but USB controls stay disabled).
+- Chrome or Edge on Android or desktop (HTTPS or `localhost`) for **Car Control** Web Bluetooth.
+  iPhones/iPads, Safari, and Firefox show a friendly unsupported-browser notice instead.
 
 ## Start
 
@@ -76,8 +79,12 @@ dashboard and staff tools stay wide open with zero friction (the default for loc
 - `/project.html?id=<projectId>` — metadata, interactive wiring diagram, 6-column pin table,
   circuit-simulation status, parts list, file downloads, the Arduino Uno Mini-IDE, a Serial
   Monitor with an offline Serial Plotter tab, and **Doubts & Hints** below the Mini-IDE.
+- `/control` — **Car Control** panel that connects to an ESP32 BLE car over the Nordic UART
+  Service (NUS) using Web Bluetooth, with hold-to-drive D-pad, STOP, speed, LED/horn controls,
+  and a live TX/RX log.
 - When the workshop is locked, `/` and `/project.html` show the clean Curioniz lock page
-  instead (“Workshop session closed — see you at the next Curioniz lab!”).
+  instead (“Workshop session closed — see you at the next Curioniz lab!”). `/control` is a
+  static, lock-independent hardware page.
 
 Every displayed pin, voltage, and code value is read from the uploaded project files. Missing
 optional fields show "not in project files".
@@ -133,11 +140,36 @@ Endpoints (all local, JSON): `POST /api/staff/signin`, `GET /api/workshop/status
 `POST|PATCH|PUT /api/workshop/settings`, `POST /api/workshop/lock-all`, and
 `POST /api/workshop/unlock`.
 
+## Car Control (Web Bluetooth)
+
+Open **Car Control** from the header navigation (or `/control`) in Chrome or Edge on Android or
+desktop. The page is fully offline/static and talks directly to the car — no server API or
+internet connection is involved. It expects an ESP32 car firmware that exposes the standard
+Nordic UART Service:
+
+| Purpose | UUID |
+| --- | --- |
+| Service | `6e400001-b5a3-f393-e0a9-e50e24dcca9e` |
+| TX (write to ESP32) | `6e400002-b5a3-f393-e0a9-e50e24dcca9e` |
+| RX (notify from ESP32) | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` |
+
+- **Connect Car** opens the browser's Bluetooth chooser filtered to the NUS service and shows a
+  live status pill (Disconnected / Connecting / Connected to `<device name>`).
+- **D-pad** sends `F`, `B`, `L`, `R`, or `S` on `pointerdown` and automatically sends `S` on
+  release, cancel, or lost pointer capture.
+- **STOP** sends `S`; **Speed** sends `V1` (Slow), `V2` (Medium), or `V3` (Fast); **LED** toggles
+  `H1`/`H0`; **Horn** sends `K`.
+- The read-only **Status log** shows sent TX commands and RX notifications decoded from the ESP32.
+- Disconnecting sends a safety `S` first, then closes the GATT connection. Unexpected
+  disconnects reset the controls and log the event.
+- On browsers without Web Bluetooth (iPhone/iPad Safari, Firefox, some in-app browsers), the panel
+  still loads and shows a friendly Chrome/Edge notice instead of failing.
+
 ## Install as a desktop app (PWA)
 
-The dashboard, project page, and upload page link a web app manifest (`/manifest.json`) and
-register a service worker (`/sw.js`), so Chrome or Edge can install Curioniz as a standalone
-desktop app:
+The dashboard, project page, upload page, and Car Control page link a web app manifest
+(`/manifest.json`) and register a service worker (`/sw.js`), so Chrome or Edge can install
+Curioniz as a standalone desktop app:
 
 - Manifest: name **Curioniz STEM Dashboard**, short name **Curioniz**, `display: "standalone"`,
   `start_url: "/"`, theme color `#7c3aed`, background `#ffffff`.
@@ -145,6 +177,8 @@ desktop app:
 - The service worker never caches pages, HTML, `/api/*`, the manifest, or itself; those always
   use the network, so the workshop lock and fresh project data cannot go stale. Only static
   CSS, JS, icons, and the logo are cached with network-first and an offline cache fallback.
+  The Car Control shell (`/control`) is the single offline-safe exception: it contains no
+  lock-sensitive data and is cached so the car page opens without a network connection.
 - A subtle **Install App** button in the header stays hidden until the browser fires
   `beforeinstallprompt`; clicking it opens the browser's install prompt. It is hidden when
   already running as an installed app.
@@ -237,9 +271,11 @@ checks static pages, the seeded project, sample downloads, Arduino library detec
 validation (extensions, missing metadata, wiring columns, empty `why`, traversal,
 absolute/drive paths, size limits, multipart ordering), doubts file extraction, staff delete
 validation, indexing, folder removal and password protection, and a full valid upload. It also
-checks the PWA manifest, square PNG icons, safe service worker rules, and page PWA tags, plus
-Workshop Access Lock behavior: closed lock page and 403 JSON APIs, passcode unlock, staff cookie
-bypass, session rotation invalidating student cookies, auto-expire lockout, and reachability of
+checks the PWA manifest, square PNG icons, safe service worker rules, and page PWA tags, the
+Car Control static page and assets (NUS UUIDs, D-pad/STOP/speed/LED/horn controls, safety
+release, Web Bluetooth fallback, header nav links, and offline caching), plus Workshop Access
+Lock behavior: closed lock page and 403 JSON APIs, passcode unlock, staff cookie bypass, session
+rotation invalidating student cookies, auto-expire lockout, and reachability of
 health/manifest/icons/CSS/upload while locked.
 
 `node --check` is enough to syntax-check every module:
@@ -254,9 +290,10 @@ Get-ChildItem -Recurse -File -Include *.js,*.mjs public,tests | ForEach-Object {
 - Uploaded files live in `uploads/<projectId>/`; `data/projects.json` is only an index.
 - Project pages re-read `project.yaml`, `wiring.csv`, and `.ino` files on every request.
 - Web Serial needs a secure context: `http://localhost` or HTTPS. A LAN IP over plain HTTP will
-  disable USB controls.
-- Actual flashing requires a physical Arduino Uno with Optiboot; it cannot be verified without
-  hardware.
+  disable USB controls. Web Bluetooth on `/control` has the same secure-context requirement.
+- Actual flashing requires a physical Arduino Uno with Optiboot, and real BLE car testing
+  requires an ESP32 car with NUS firmware; neither can be verified without hardware. The Car
+  Control UI and connection flow are verified with mocked Web Bluetooth in browser tests.
 - Staff and student session cookies are HttpOnly, `SameSite=Lax`, signed HMAC tokens (`Secure`
   is added when the request is HTTPS). Set `SESSION_SECRET` to choose the HMAC secret; when
   unset, the server derives one from `STAFF_PASSWORD`, or uses a random per-process secret when

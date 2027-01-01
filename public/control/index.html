@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Curioniz Car Control: drive an ESP32 BLE car from the browser over the Nordic UART Service.">
+  <meta name="theme-color" content="#7c3aed">
+  <title>Car Control &middot; Curioniz STEM Dashboard</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="/css/ble-control.css">
+</head>
+<body class="ble-body">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Curioniz STEM Dashboard home">
+        <img src="/logo-curioniz.jpeg" alt="Curioniz">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">STEM Project Dashboard</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link" href="/">Projects</a>
+        <a class="nav-link active" href="/control" aria-current="page">Car Control</a>
+        <span class="offline-chip">100% offline</span>
+        <button class="btn btn-secondary btn-sm install-btn" id="install-app" type="button" hidden>Install App</button>
+        <a class="btn btn-primary btn-sm" href="/upload">Staff Upload</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container page-shell ble-page" id="ble-control-page">
+    <div class="ble-top">
+      <div class="ble-intro">
+        <div class="breadcrumb">
+          <a href="/">Projects</a>
+          <span class="breadcrumb-sep" aria-hidden="true">/</span>
+          <span>Car Control</span>
+        </div>
+        <p class="eyebrow">Curioniz car lab</p>
+        <h1 class="page-title" id="control-title">ESP32 Car Control</h1>
+        <p class="page-lede">
+          Drive an ESP32 BLE car straight from this browser using the standard Nordic
+          UART Service. No phone app, no internet connection, and no API keys — just
+          Web Bluetooth.
+        </p>
+      </div>
+
+      <section class="ble-card ble-connect-card" aria-labelledby="ble-connect-title">
+        <div class="ble-connect-head">
+          <div>
+            <p class="eyebrow">Bluetooth link</p>
+            <h2 id="ble-connect-title">Connect your car</h2>
+          </div>
+          <span class="ble-status-pill" id="ble-status-pill" data-state="disconnected" role="status" aria-live="polite">Disconnected</span>
+        </div>
+        <button class="btn btn-primary ble-connect-btn" id="ble-connect" type="button">Connect Car</button>
+        <p class="ble-connect-hint" id="ble-connect-hint" role="status" aria-live="polite">
+          Choose Connect Car, then pick your ESP32 car from the browser's Bluetooth list.
+        </p>
+      </section>
+    </div>
+
+    <section class="ble-unsupported" id="ble-unsupported" role="status" hidden>
+      <span class="ble-unsupported-icon" aria-hidden="true">!</span>
+      <div>
+        <h2>Web Bluetooth is not available in this browser</h2>
+        <p>
+          Car Control needs Web Bluetooth, which works in <strong>Chrome or Edge on Android
+          or desktop</strong> (also Chrome on ChromeOS). It is not supported in iPhone or iPad
+          Safari, Firefox, or some in-app browsers. Open this page in a supported browser to
+          connect to your ESP32 car — the rest of the Curioniz dashboard still works normally.
+        </p>
+        <p class="ble-unsupported-tip">
+          Tip: Web Bluetooth also requires HTTPS or localhost, and your car must be powered on
+          and nearby.
+        </p>
+      </div>
+    </section>
+
+    <div class="ble-layout">
+      <section class="ble-card ble-drive-card" aria-labelledby="ble-drive-title">
+        <div class="section-head ble-card-head">
+          <div>
+            <p class="eyebrow">Drive</p>
+            <h2 id="ble-drive-title">Direction controls</h2>
+            <p>Hold a direction to move — release to stop automatically.</p>
+          </div>
+          <span class="ble-hold-chip">Hold &amp; release = S</span>
+        </div>
+
+        <div class="ble-dpad" id="ble-dpad" role="group" aria-label="Car movement D-Pad">
+          <button class="ble-pad ble-pad-up" type="button" data-command="F" aria-label="Forward (F)" disabled>
+            <span class="ble-pad-glyph" aria-hidden="true">&#9650;</span>
+            <span class="ble-pad-label">Forward</span>
+            <span class="ble-pad-key" aria-hidden="true">F</span>
+          </button>
+          <button class="ble-pad ble-pad-left" type="button" data-command="L" aria-label="Left (L)" disabled>
+            <span class="ble-pad-glyph" aria-hidden="true">&#9664;</span>
+            <span class="ble-pad-label">Left</span>
+            <span class="ble-pad-key" aria-hidden="true">L</span>
+          </button>
+          <button class="ble-pad ble-pad-center" type="button" data-command="S" aria-label="Stop (S)" disabled>
+            <span class="ble-pad-glyph" aria-hidden="true">&#9632;</span>
+            <span class="ble-pad-label">Stop</span>
+            <span class="ble-pad-key" aria-hidden="true">S</span>
+          </button>
+          <button class="ble-pad ble-pad-right" type="button" data-command="R" aria-label="Right (R)" disabled>
+            <span class="ble-pad-glyph" aria-hidden="true">&#9654;</span>
+            <span class="ble-pad-label">Right</span>
+            <span class="ble-pad-key" aria-hidden="true">R</span>
+          </button>
+          <button class="ble-pad ble-pad-down" type="button" data-command="B" aria-label="Backward (B)" disabled>
+            <span class="ble-pad-glyph" aria-hidden="true">&#9660;</span>
+            <span class="ble-pad-label">Backward</span>
+            <span class="ble-pad-key" aria-hidden="true">B</span>
+          </button>
+        </div>
+
+        <button class="ble-stop-btn" id="ble-stop" type="button" disabled>
+          <span class="ble-stop-glyph" aria-hidden="true">&#9632;</span>
+          <span class="ble-stop-copy">
+            <strong>STOP</strong>
+            <span>Send <code>S</code> &middot; stop both motors</span>
+          </span>
+          <span class="ble-stop-key" aria-hidden="true">S</span>
+        </button>
+
+        <p class="ble-safety">
+          Safety: direction buttons send their command on press and automatically send
+          <code>S</code> on release or cancel.
+        </p>
+      </section>
+
+      <div class="ble-side">
+        <section class="ble-card" aria-labelledby="ble-speed-title">
+          <div class="section-head ble-card-head">
+            <div>
+              <p class="eyebrow">Speed</p>
+              <h2 id="ble-speed-title">Speed selector</h2>
+            </div>
+          </div>
+          <div class="ble-speed-group" id="ble-speed-group" role="group" aria-label="Speed selector">
+            <button class="ble-speed-btn" type="button" data-command="V1" data-speed="1" aria-pressed="false" disabled>
+              <span class="ble-speed-name">Slow</span>
+              <span class="ble-speed-value">V1</span>
+            </button>
+            <button class="ble-speed-btn" type="button" data-command="V2" data-speed="2" aria-pressed="false" disabled>
+              <span class="ble-speed-name">Medium</span>
+              <span class="ble-speed-value">V2</span>
+            </button>
+            <button class="ble-speed-btn" type="button" data-command="V3" data-speed="3" aria-pressed="false" disabled>
+              <span class="ble-speed-name">Fast</span>
+              <span class="ble-speed-value">V3</span>
+            </button>
+          </div>
+          <p class="ble-hint">Sends <code>V1</code>, <code>V2</code>, or <code>V3</code> to the car.</p>
+        </section>
+
+        <section class="ble-card" aria-labelledby="ble-modes-title">
+          <div class="section-head ble-card-head">
+            <div>
+              <p class="eyebrow">Lights &amp; sound</p>
+              <h2 id="ble-modes-title">LED &amp; horn</h2>
+            </div>
+          </div>
+          <div class="ble-toggle-row">
+            <button class="ble-mode-btn" id="ble-led-toggle" type="button" aria-pressed="false" disabled>
+              <span class="ble-mode-dot" aria-hidden="true"></span>
+              <span class="ble-mode-copy">
+                <strong id="ble-led-label">LED Off</strong>
+                <span>Toggle H1 / H0</span>
+              </span>
+            </button>
+            <button class="ble-mode-btn ble-mode-horn" id="ble-horn" type="button" disabled>
+              <span class="ble-mode-icon" aria-hidden="true">&#9834;</span>
+              <span class="ble-mode-copy">
+                <strong>Horn</strong>
+                <span>Send K</span>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="ble-card ble-log-card" aria-labelledby="ble-log-title">
+          <div class="section-head ble-card-head">
+            <div>
+              <p class="eyebrow">Live feedback</p>
+              <h2 id="ble-log-title">Status log</h2>
+            </div>
+            <span class="ble-log-count" id="ble-log-count">0 entries</span>
+          </div>
+          <div class="ble-log" id="ble-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Bluetooth command log" tabindex="0">
+            <p class="ble-log-empty" id="ble-log-empty">No commands yet. Connect your car and hold a direction to begin.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <details class="ble-card ble-help">
+      <summary>Protocol &amp; command reference</summary>
+      <div class="ble-help-body">
+        <div>
+          <h2>Sent commands</h2>
+          <ul class="ble-command-list">
+            <li><code>F</code> Forward</li>
+            <li><code>B</code> Backward</li>
+            <li><code>L</code> Left</li>
+            <li><code>R</code> Right</li>
+            <li><code>S</code> Stop</li>
+            <li><code>V1</code> Slow</li>
+            <li><code>V2</code> Medium</li>
+            <li><code>V3</code> Fast</li>
+            <li><code>H1</code> LED on</li>
+            <li><code>H0</code> LED off</li>
+            <li><code>K</code> Horn</li>
+          </ul>
+        </div>
+        <div>
+          <h2>Nordic UART Service (NUS)</h2>
+          <dl class="ble-uuid-list">
+            <div>
+              <dt>Service</dt>
+              <dd><code>6e400001-b5a3-f393-e0a9-e50e24dcca9e</code></dd>
+            </div>
+            <div>
+              <dt>TX (write to ESP32)</dt>
+              <dd><code>6e400002-b5a3-f393-e0a9-e50e24dcca9e</code></dd>
+            </div>
+            <div>
+              <dt>RX (notify from ESP32)</dt>
+              <dd><code>6e400003-b5a3-f393-e0a9-e50e24dcca9e</code></dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="footer-mark"><span aria-hidden="true"></span>Curioniz</span>
+      <span>Car Control runs entirely in this browser over Web Bluetooth</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/pwa.js"></script>
+  <script type="module" src="/js/ble-control.js"></script>
+</body>
+</html>
