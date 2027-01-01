@@ -804,6 +804,14 @@ function validateProjectMeta(yamlSource) {
     }
   }
 
+  const control = (asText(yaml.control) || '').toLowerCase();
+  if (control && !/^[a-z0-9][a-z0-9-]{0,40}$/.test(control)) {
+    throw httpError(
+      400,
+      'project.yaml "control" must be a short lowercase identifier such as "ble-car".'
+    );
+  }
+
   return {
     name,
     level,
@@ -811,7 +819,8 @@ function validateProjectMeta(yamlSource) {
     related_topics: asList(yaml.related_topics),
     safety_note: asText(yaml.safety_note),
     parts: asList(yaml.parts),
-    simulation_url: simulationUrl
+    simulation_url: simulationUrl,
+    control: control || null
   };
 }
 
@@ -1661,6 +1670,7 @@ function summaryFromProject(project) {
     safety_note: project.safety_note || null,
     parts: Array.isArray(project.parts) ? project.parts : [],
     simulation_url: project.simulation_url || null,
+    control: project.control || null,
     fileCount: Array.isArray(project.files) ? project.files.length : 0,
     inoCount: Array.isArray(project.inoFiles) ? project.inoFiles.length : 0,
     hasDiagramJson: Boolean(project.hasDiagramJson),

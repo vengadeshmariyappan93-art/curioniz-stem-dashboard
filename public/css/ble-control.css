@@ -14,7 +14,6 @@
 }
 
 .ble-page {
-  width: 100%;
   padding-top: 32px;
 }
 
@@ -32,6 +31,57 @@
 
 .ble-intro .breadcrumb {
   margin-bottom: 14px;
+}
+
+.ble-project-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+  margin: -4px 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--purple-line);
+  border-radius: 11px;
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.ble-project-context[hidden] {
+  display: none;
+}
+
+.ble-project-context-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--purple-soft);
+  color: var(--purple-dark);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ble-project-context strong {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.ble-project-context-back {
+  margin-left: auto;
+  color: var(--purple-dark);
+  font-size: 0.76rem;
+  font-weight: 750;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ble-project-context-back:hover {
+  text-decoration: underline;
 }
 
 .ble-intro .page-lede {

@@ -72,6 +72,8 @@ const elements = {
   plotMin: document.getElementById('plot-min'),
   plotPause: document.getElementById('plot-pause'),
   plotClear: document.getElementById('plot-clear'),
+  controlCard: document.getElementById('project-control-card'),
+  controlLink: document.getElementById('project-control-link'),
   doubtsCard: document.getElementById('doubts-card'),
   doubtsQuick: document.getElementById('doubts-quick'),
   doubtsForm: document.getElementById('doubts-form'),
@@ -202,6 +204,22 @@ function renderSimulation() {
   }
 
   elements.simulation.innerHTML = '<p class="missing">not in project files</p>';
+}
+
+function renderControlCard() {
+  if (!elements.controlCard) return;
+
+  const isBleCar = project && project.control === 'ble-car';
+  elements.controlCard.hidden = !isBleCar;
+  if (!isBleCar) return;
+
+  if (elements.controlLink) {
+    elements.controlLink.href = `/control?project=${encodeURIComponent(project.id)}`;
+    elements.controlLink.setAttribute(
+      'aria-label',
+      `Control ${project.name || 'this project'} with Web Bluetooth`
+    );
+  }
 }
 
 function renderFileList() {
@@ -2042,6 +2060,7 @@ async function loadProject() {
     renderFileList();
     renderDiagram();
     renderPinTable();
+    renderControlCard();
     renderIde();
     configureSerialAvailability();
     updateControls();

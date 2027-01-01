@@ -81,7 +81,9 @@ dashboard and staff tools stay wide open with zero friction (the default for loc
   Monitor with an offline Serial Plotter tab, and **Doubts & Hints** below the Mini-IDE.
 - `/control` — **Car Control** panel that connects to an ESP32 BLE car over the Nordic UART
   Service (NUS) using Web Bluetooth, with hold-to-drive D-pad, STOP, speed, LED/horn controls,
-  and a live TX/RX log.
+  and a live TX/RX log. The optional `?project=<id>` query shows a link back to that project.
+- Projects with `control: ble-car` in `project.yaml` show a **Control This Car (Web Bluetooth)**
+  card below the Mini-IDE that links to `/control?project=<id>`.
 - When the workshop is locked, `/` and `/project.html` show the clean Curioniz lock page
   instead (“Workshop session closed — see you at the next Curioniz lab!”). `/control` is a
   static, lock-independent hardware page.
@@ -143,9 +145,12 @@ Endpoints (all local, JSON): `POST /api/staff/signin`, `GET /api/workshop/status
 ## Car Control (Web Bluetooth)
 
 Open **Car Control** from the header navigation (or `/control`) in Chrome or Edge on Android or
-desktop. The page is fully offline/static and talks directly to the car — no server API or
-internet connection is involved. It expects an ESP32 car firmware that exposes the standard
-Nordic UART Service:
+desktop. Projects whose `project.yaml` sets `control: ble-car` also show a
+**Control This Car (Web Bluetooth)** card right below the Mini-IDE with a direct button to
+`/control?project=<id>` and a short 3-step Android Chrome guide. The Car Control page shows the
+project name and a link back when opened with `?project=<id>`. The page is fully offline/static
+and talks directly to the car — no server API or internet connection is involved. It expects an
+ESP32 car firmware that exposes the standard Nordic UART Service:
 
 | Purpose | UUID |
 | --- | --- |
@@ -196,7 +201,8 @@ my-project/
 ```
 
 `project.yaml` requires non-empty `name`, `level`, and `time`. Optional keys: `related_topics`,
-`safety_note`, `parts`, `simulation_url` (http/https only).
+`safety_note`, `parts`, `simulation_url` (http/https only), and `control` (a short lowercase
+identifier such as `ble-car`; `ble-car` shows the Web Bluetooth project control card).
 
 `wiring.csv` must have exactly these six columns, with a non-empty `why` on every row:
 
@@ -273,9 +279,10 @@ absolute/drive paths, size limits, multipart ordering), doubts file extraction, 
 validation, indexing, folder removal and password protection, and a full valid upload. It also
 checks the PWA manifest, square PNG icons, safe service worker rules, and page PWA tags, the
 Car Control static page and assets (NUS UUIDs, D-pad/STOP/speed/LED/horn controls, safety
-release, Web Bluetooth fallback, header nav links, and offline caching), plus Workshop Access
-Lock behavior: closed lock page and 403 JSON APIs, passcode unlock, staff cookie bypass, session
-rotation invalidating student cookies, auto-expire lockout, and reachability of
+release, Web Bluetooth fallback, header nav links, and offline caching), project
+`control: ble-car` API and project-page card behavior, plus Workshop Access Lock behavior:
+closed lock page and 403 JSON APIs, passcode unlock, staff cookie bypass, session rotation
+invalidating student cookies, auto-expire lockout, and reachability of
 health/manifest/icons/CSS/upload while locked.
 
 `node --check` is enough to syntax-check every module:

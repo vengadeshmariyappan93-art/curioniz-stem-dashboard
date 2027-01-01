@@ -36,6 +36,9 @@ const UNSUPPORTED_HINT =
 
 const elements = {
   page: document.getElementById('ble-control-page'),
+  projectContext: document.getElementById('ble-project-context'),
+  projectContextName: document.getElementById('ble-project-context-name'),
+  projectContextBack: document.getElementById('ble-project-context-back'),
   unsupported: document.getElementById('ble-unsupported'),
   statusPill: document.getElementById('ble-status-pill'),
   connectButton: document.getElementById('ble-connect'),
@@ -602,9 +605,38 @@ function wireEvents() {
   });
 }
 
+function initProjectContext() {
+  const slug = new URL(window.location.href).searchParams.get('project');
+  if (!slug || !/^[a-z0-9][a-z0-9-]{0,80}$/i.test(slug)) return;
+  if (!elements.projectContext) return;
+
+  elements.projectContext.hidden = false;
+  if (elements.projectContextName) {
+    elements.projectContextName.textContent = slug;
+  }
+  if (elements.projectContextBack) {
+    elements.projectContextBack.href = `/project.html?id=${encodeURIComponent(slug)}`;
+  }
+
+  fetch(`/api/projects/${encodeURIComponent(slug)}`, {
+    headers: { Accept: 'application/json' }
+  })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => {
+      const name = data && data.project && typeof data.project.name === 'string' ? data.project.name.trim() : '';
+      if (name && elements.projectContextName) {
+        elements.projectContextName.textContent = name;
+      }
+    })
+    .catch(() => {
+      /* Project context is optional; keep the fallback slug. */
+    });
+}
+
 function init() {
   if (!elements.page || !elements.connectButton) return;
 
+  initProjectContext();
   wireEvents();
 
   if (!bluetoothAvailable) {

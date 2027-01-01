@@ -160,7 +160,7 @@ function projectYaml(overrides = {}) {
   const name = overrides.name ?? 'Test Project';
   const level = overrides.level ?? 'Beginner';
   const time = overrides.time ?? '45 minutes';
-  return [
+  const lines = [
     `name: ${name}`,
     `level: ${level}`,
     `time: ${time}`,
@@ -171,9 +171,13 @@ function projectYaml(overrides = {}) {
     'parts:',
     '  - Arduino Uno R3',
     '  - LED',
-    '  - 220 ohm resistor',
-    ''
-  ].join('\n');
+    '  - 220 ohm resistor'
+  ];
+  if (overrides.control !== undefined) {
+    lines.splice(3, 0, `control: ${overrides.control}`);
+  }
+  lines.push('');
+  return lines.join('\n');
 }
 
 function wiringCsv(overrides = {}) {
@@ -519,6 +523,7 @@ await check('GET /api/projects/:id returns pins and code from the files', async 
   assert.equal(project.time, '90 minutes');
   assert.ok(project.safety_note.length > 0);
   assert.ok(Array.isArray(project.parts) && project.parts.length >= 3);
+  assert.equal(project.control, null);
 
   assert.equal(project.wiring.length, 3);
   for (const row of project.wiring) {
@@ -767,6 +772,7 @@ await check('Valid project folder uploads and is indexed', async () => {
   assert.equal(detail.json.project.inoFiles[0].code, blinkCode());
   assert.equal(detail.json.project.hasDiagramJson, false);
   assert.equal(detail.json.project.simulation_url, null);
+  assert.equal(detail.json.project.control, null);
 
   const onDisk = await fsp.readFile(
     path.join(uploadsDir, uploadedId, 'notes', 'readme.md'),
@@ -842,6 +848,95 @@ await check('Project detail extracts doubts.json and doubts.txt for Doubts & Hin
     doubts.some((entry) => /buzzer quiet/i.test(entry.question) && /piezo polarity/.test(entry.answer))
   );
   assert.deepEqual(detail.json.project.doubtsFiles.slice().sort(), ['doubts.json', 'doubts.txt']);
+});
+
+section('Project-aware Car Control');
+
+await check('Project with control: ble-car exposes control in the API without changing Uno compile behavior', async () => {
+  const files = [
+    { path: 'project.yaml', content: projectYaml({ name: 'ESP32 BLE Car', control: 'ble-car' }) },
+    { path: 'wiring.csv', content: wiringCsv() },
+    { path: 'blink.ino', content: blinkCode() }
+  ];
+  const { response, json } = await uploadFiles(files);
+  assert.equal(response.status, 201);
+  assert.equal(json.ok, true);
+  assert.equal(json.project.id, 'esp32-ble-car');
+  assert.equal(json.project.control, 'ble-car');
+
+  const detail = await request('/api/projects/esp32-ble-car');
+  assert.equal(detail.response.status, 200);
+  assert.equal(detail.json.project.control, 'ble-car');
+  assert.equal(detail.json.project.name, 'ESP32 BLE Car');
+  assert.equal(detail.json.project.inoFiles.length, 1);
+
+  const list = await request('/api/projects');
+  const listed = list.json.projects.find((project) => project.id === 'esp32-ble-car');
+  assert.ok(listed, 'control project is missing from /api/projects');
+  assert.equal(listed.control, 'ble-car');
+
+  const controlPage = await request('/control?project=esp32-ble-car');
+  assert.equal(controlPage.response.status, 200);
+  assert.match(controlPage.text, /id="ble-control-page"/);
+  assert.match(controlPage.text, /id="ble-project-context"/);
+});
+
+await check('Projects without control stay control-free and default to null', async () => {
+  const detail = await request(`/api/projects/${uploadedId}`);
+  assert.equal(detail.response.status, 200);
+  assert.equal(detail.json.project.control, null);
+
+  const files = [
+    { path: 'project.yaml', content: projectYaml({ name: 'Plain Uno Project' }) },
+    { path: 'wiring.csv', content: wiringCsv() },
+    { path: 'blink.ino', content: blinkCode() }
+  ];
+  const { response, json } = await uploadFiles(files);
+  assert.equal(response.status, 201);
+  assert.equal(json.project.control, null);
+  const plainDetail = await request(`/api/projects/${json.project.id}`);
+  assert.equal(plainDetail.json.project.control, null);
+});
+
+await check('Invalid control values are rejected with a clear project.yaml error', async () => {
+  const files = [
+    { path: 'project.yaml', content: projectYaml({ name: 'Bad Control Project', control: 'ble car!' }) },
+    { path: 'wiring.csv', content: wiringCsv() },
+    { path: 'blink.ino', content: blinkCode() }
+  ];
+  const { response, json } = await uploadFiles(files);
+  assert.equal(response.status, 400);
+  assert.match(json.error, /control/i);
+});
+
+await check('Project page renders a hidden Web Bluetooth card below the Mini-IDE for control projects', async () => {
+  const page = await request('/project.html');
+  assert.equal(page.response.status, 200);
+  const html = page.text;
+  assert.match(html, /<section class="card car-control-card" id="project-control-card"[^>]*hidden>/);
+  assert.match(html, /Control This Car \(Web Bluetooth\)/);
+  assert.match(html, /Power on ESP32/);
+  assert.match(html, /Tap Connect Car/);
+  assert.match(html, /Drive with D-Pad/);
+  assert.match(html, /Auto-stops on release/i);
+  assert.match(html, /Android Chrome/);
+  assert.match(html, /id="project-control-link"[^>]*href="\/control"/);
+  assert.ok(html.indexOf('id="ide-card"') < html.indexOf('id="project-control-card"'));
+  assert.ok(html.indexOf('id="project-control-card"') < html.indexOf('id="doubts-card"'));
+
+  const script = await request('/js/project.js');
+  assert.equal(script.response.status, 200);
+  assert.match(script.text, /project\.control === 'ble-car'/);
+  assert.match(script.text, /\/control\?project=\$\{encodeURIComponent\(project\.id\)\}/);
+  assert.match(script.text, /elements\.controlCard\.hidden = !isBleCar/);
+
+  const css = await request('/css/styles.css');
+  assert.match(css.text, /\.car-control-card/);
+  assert.match(css.text, /\.car-control-steps/);
+
+  const controlScript = await request('/js/ble-control.js');
+  assert.match(controlScript.text, /new URL\(window\.location\.href\)\.searchParams\.get\('project'\)/);
+  assert.match(controlScript.text, /\/api\/projects\/\$\{encodeURIComponent\(slug\)\}/);
 });
 
 section('Staff delete project');

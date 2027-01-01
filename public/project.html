@@ -233,6 +233,50 @@
             </details>
           </section>
 
+          <section class="card car-control-card" id="project-control-card" aria-labelledby="project-control-title" hidden>
+            <div class="car-control-head">
+              <div>
+                <p class="eyebrow">Project hardware control</p>
+                <h2 id="project-control-title">Control This Car (Web Bluetooth)</h2>
+                <p>This project's ESP32 car can be driven straight from this browser &mdash; no phone app and no internet connection needed.</p>
+              </div>
+              <span class="car-control-badge">ESP32 BLE</span>
+            </div>
+
+            <ol class="car-control-steps">
+              <li>
+                <span class="car-control-step-num" aria-hidden="true">1</span>
+                <span class="car-control-step-copy">
+                  <strong>Power on ESP32</strong>
+                  <span>Switch on the car and keep it nearby.</span>
+                </span>
+              </li>
+              <li>
+                <span class="car-control-step-num" aria-hidden="true">2</span>
+                <span class="car-control-step-copy">
+                  <strong>Tap Connect Car</strong>
+                  <span>Pick your ESP32 car in the Bluetooth list.</span>
+                </span>
+              </li>
+              <li>
+                <span class="car-control-step-num" aria-hidden="true">3</span>
+                <span class="car-control-step-copy">
+                  <strong>Drive with D-Pad</strong>
+                  <span>Auto-stops on release.</span>
+                </span>
+              </li>
+            </ol>
+
+            <div class="car-control-actions">
+              <a class="btn btn-primary car-control-launch" id="project-control-link" href="/control">Open Car Control</a>
+              <p class="car-control-note">
+                <strong>Android Chrome tip:</strong> open this page in Chrome on Android, tap
+                Connect Car, and allow Bluetooth when your phone asks. iPhone/iPad Safari does not
+                support Web Bluetooth.
+              </p>
+            </div>
+          </section>
+
           <section class="card doubts-card" id="doubts-card" aria-labelledby="doubts-title">
             <div class="section-head">
               <div>
